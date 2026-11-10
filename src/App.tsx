@@ -8,6 +8,8 @@ type Member = {
   quarterlyHours: Record<string, number>;
 };
 
+type AlignmentType = "permanent" | "temporary";
+
 type Customer = {
   id: string;
   name: string;
@@ -15,6 +17,8 @@ type Customer = {
   memberId: string;
   temperature: number;
   tickets: Record<string, number>;
+  alignmentType?: AlignmentType;
+  coverageForMemberId?: string;
 };
 
 const now = new Date();
@@ -96,6 +100,10 @@ export default function App() {
   const [quarter, setQuarter] = useState(currentQuarter);
   const [newMember, setNewMember] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
+  const [importNotice, setImportNotice] = useState("");
+  const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
+  const [alignmentType, setAlignmentType] = useState<AlignmentType>("permanent");
+  const [coverageForMemberId, setCoverageForMemberId] = useState("");
 
   useEffect(() => localStorage.setItem("capacity-members", JSON.stringify(members)), [members]);
   useEffect(() => localStorage.setItem("capacity-customers", JSON.stringify(customers)), [customers]);
@@ -113,7 +121,7 @@ export default function App() {
     ));
   }
 
-  async function importCsv(file?: File) {
+  async function importTicketsCsv(file?: File) {
     if (!file) return;
     const text = await file.text();
     const lines = text.trim().split(/\r?\n/);
@@ -158,6 +166,62 @@ export default function App() {
     });
   }
 
+  async function importSessionHoursCsv(file?: File) {
+    if (!file) return;
+    const text = await file.text();
+    const lines = text.trim().split(/\r?\n/);
+    if (lines.length < 2) {
+      setImportNotice("The session hours CSV has no data rows.");
+      return;
+    }
+
+    const headers = parseCsvLine(lines[0]).map((header) => header.trim().toLowerCase().replace(/[_-]+/g, " "));
+    const memberIndex = headers.findIndex((header) => ["member", "team member", "name"].includes(header));
+    const hoursIndex = headers.findIndex((header) => ["hours", "session hours", "session hours this quarter"].includes(header));
+    const quarterIndex = headers.indexOf("quarter");
+
+    if (memberIndex < 0 || hoursIndex < 0) {
+      setImportNotice("Session hours CSV needs member and hours columns.");
+      return;
+    }
+
+    const updates = new Map<string, Record<string, number>>();
+    let importedRows = 0;
+    let skippedRows = 0;
+    for (const line of lines.slice(1)) {
+      const cells = parseCsvLine(line);
+      const memberName = cells[memberIndex]?.trim();
+      const hoursValue = cells[hoursIndex]?.trim();
+      const hours = Number(hoursValue);
+      const member = members.find((item) => item.name.toLowerCase() === memberName?.toLowerCase());
+      if (!memberName || !member || !hoursValue || !Number.isFinite(hours) || hours < 0) {
+        skippedRows++;
+        continue;
+      }
+      const rowQuarter = cells[quarterIndex]?.trim() || quarter;
+      updates.set(member.id, { ...updates.get(member.id), [rowQuarter]: hours });
+      importedRows++;
+    }
+
+    setMembers((all) => all.map((member) => {
+      const importedHours = updates.get(member.id);
+      return importedHours
+        ? { ...member, quarterlyHours: { ...member.quarterlyHours, ...importedHours } }
+        : member;
+    }));
+    setImportNotice(`${importedRows} session-hour row${importedRows === 1 ? "" : "s"} imported${skippedRows ? `; ${skippedRows} skipped` : ""}.`);
+  }
+
+  function confirmAlignment() {
+    if (!pendingAlignment || (alignmentType === "temporary" && !coverageForMemberId)) return;
+    updateCustomer(pendingAlignment.customerId, {
+      memberId: pendingAlignment.memberId,
+      alignmentType,
+      coverageForMemberId: alignmentType === "temporary" ? coverageForMemberId : undefined,
+    });
+    setPendingAlignment(null);
+  }
+
   const memberStats = members.map((member) => {
     const assigned = customers.filter((customer) => customer.memberId === member.id);
     const used = assigned.reduce(
@@ -198,10 +262,63 @@ export default function App() {
           <span className="eyebrow">PORTFOLIO LOAD</span>
           <p>Workload combines ticket points and customer temperature, measured against 10 points per person.</p>
         </div>
-        <label className="upload-button">
-          <span aria-hidden="true">↑</span> Import tickets CSV
-          <input type="file" accept=".csv,text/csv" onChange={(event) => importCsv(event.target.files?.[0])} />
-        </label>
+        <div className="import-controls">
+          <label className="upload-button">
+            <span aria-hidden="true">↑</span> Import customer tickets
+            <input type="file" accept=".csv,text/csv" aria-label="Import customer tickets CSV" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void importTicketsCsv(file);
+            }} />
+          </label>
+          <label className="upload-button secondary-upload">
+            <span aria-hidden="true">◷</span> Import session hours
+            <input type="file" accept=".csv,text/csv" aria-label="Import session hours CSV" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void importSessionHoursCsv(file);
+            }} />
+          </label>
+        </div>
+      </section>
+      {importNotice && <p className="import-notice" role="status">{importNotice}</p>}
+
+      <section className="management-grid" aria-label="Manage roster and customers">
+        <form className="management-panel" onSubmit={(event) => {
+          event.preventDefault();
+          if (!newMember.trim()) return;
+          setMembers((all) => [...all, {
+            id: `m${Date.now()}`, name: newMember.trim(), role: "Team member",
+            quarterlyHours: { [quarter]: 0 },
+          }]);
+          setNewMember("");
+        }}>
+          <span className="eyebrow">ROSTER</span>
+          <h2>Add team member</h2>
+          <p>Include another person in quarterly capacity planning.</p>
+          <div className="add-row">
+            <input aria-label="New team member name" value={newMember} onChange={(event) => setNewMember(event.target.value)} placeholder="Name" />
+            <button type="submit">Add member</button>
+          </div>
+        </form>
+
+        <form className="management-panel" onSubmit={(event) => {
+          event.preventDefault();
+          if (!newCustomer.trim()) return;
+          setCustomers((all) => [...all, {
+            id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
+            memberId: members[0]?.id ?? "", temperature: 5, tickets: {},
+          }]);
+          setNewCustomer("");
+        }}>
+          <span className="eyebrow">PORTFOLIO</span>
+          <h2>Add customer</h2>
+          <p>New accounts start with a neutral temperature score.</p>
+          <div className="add-row">
+            <input aria-label="New customer name" value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} placeholder="Customer name" />
+            <button type="submit">Add customer</button>
+          </div>
+        </form>
       </section>
 
       <section className="summary" aria-label="Quarter summary">
@@ -221,7 +338,12 @@ export default function App() {
         {memberStats.map(({ member, assigned, used, available, fill }) => (
           <article className="member-card" key={member.id}>
             <div className="member-heading">
-              <div className="member-avatar" title={`${Math.round(fill)}% capacity used`}>{initials(member.name)}</div>
+              <div
+                className="member-avatar"
+                style={{ backgroundImage: `linear-gradient(to top, rgba(111,70,166,.5) ${fill}%, transparent ${fill}%)` }}
+                title={`${Math.round(fill)}% capacity used, ${available}% available`}
+                aria-label={`${member.name}: ${Math.round(fill)}% capacity used`}
+              >{initials(member.name)}</div>
               <div className="member-info">
                 <h3>{member.name}</h3>
                 <span>{member.role}</span>
@@ -237,8 +359,8 @@ export default function App() {
               <span style={{ width: `${fill}%` }} />
             </div>
 
-            <label className="field-label" htmlFor={`hours-${member.id}`}>Quarterly capacity</label>
-            <p className="field-hint">Available working hours for {quarter}.</p>
+            <label className="field-label" htmlFor={`hours-${member.id}`}>Session Hours this Quarter</label>
+            <p className="field-hint">Planned session hours for {quarter}.</p>
             <div className="hours-input"><input
               id={`hours-${member.id}`}
               type="number"
@@ -258,7 +380,11 @@ export default function App() {
                     </div>
                     <div className="customer-identity">
                       <span className="customer-name">{customer.name}</span>
-                      <span className="customer-subtitle">Customer account</span>
+                      <span className="customer-subtitle">
+                        {customer.alignmentType === "temporary" && customer.coverageForMemberId
+                          ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
+                          : "Customer account"}
+                      </span>
                     </div>
                     <div className="temperature-control">
                       <span className="temperature-value">{customer.temperature}<small>/10</small></span>
@@ -309,14 +435,18 @@ export default function App() {
             })}
 
             <div className="assignment-control">
-              <label className="field-label" htmlFor={`assign-${member.id}`}>Reassign a customer</label>
-              <p className="field-hint">Move an account from another owner.</p>
+              <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
+              <p className="field-hint">Select a customer to review its alignment.</p>
               <div className="select-shell">
                 <select
                   id={`assign-${member.id}`}
                   value=""
                   onChange={(event) => {
-                    if (event.target.value) updateCustomer(event.target.value, { memberId: member.id });
+                    if (event.target.value) {
+                      setAlignmentType("permanent");
+                      setCoverageForMemberId("");
+                      setPendingAlignment({ customerId: event.target.value, memberId: member.id });
+                    }
                   }}
                 >
                   <option value="">Choose a customer…</option>
@@ -330,43 +460,41 @@ export default function App() {
         ))}
       </section>
 
-      <section className="management-grid" aria-label="Manage roster and customers">
-        <form className="management-panel" onSubmit={(event) => {
-          event.preventDefault();
-          if (!newMember.trim()) return;
-          setMembers((all) => [...all, {
-            id: `m${Date.now()}`, name: newMember.trim(), role: "Team member",
-            quarterlyHours: { [quarter]: 0 },
-          }]);
-          setNewMember("");
-        }}>
-          <span className="eyebrow">ROSTER</span>
-          <h2>Add team member</h2>
-          <p>Include another person in quarterly capacity planning.</p>
-          <div className="add-row">
-            <input aria-label="New team member name" value={newMember} onChange={(event) => setNewMember(event.target.value)} placeholder="Name" />
-            <button type="submit">Add member</button>
-          </div>
-        </form>
-
-        <form className="management-panel" onSubmit={(event) => {
-          event.preventDefault();
-          if (!newCustomer.trim()) return;
-          setCustomers((all) => [...all, {
-            id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
-            memberId: members[0]?.id ?? "", temperature: 5, tickets: {},
-          }]);
-          setNewCustomer("");
-        }}>
-          <span className="eyebrow">PORTFOLIO</span>
-          <h2>Add customer</h2>
-          <p>New accounts start with a neutral temperature score.</p>
-          <div className="add-row">
-            <input aria-label="New customer name" value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} placeholder="Customer name" />
-            <button type="submit">Add customer</button>
-          </div>
-        </form>
-      </section>
+      {pendingAlignment && (
+        <div className="modal-backdrop">
+          <section className="alignment-modal" role="dialog" aria-modal="true" aria-labelledby="alignment-title">
+            <span className="eyebrow">CUSTOMER ALIGNMENT</span>
+            <h2 id="alignment-title">Confirm alignment</h2>
+            <p className="modal-description">
+              Align {customers.find((item) => item.id === pendingAlignment.customerId)?.name ?? "this customer"} with {members.find((item) => item.id === pendingAlignment.memberId)?.name ?? "this team member"}.
+              Choose whether the alignment is permanent or temporary coverage.
+            </p>
+            <fieldset className="alignment-options">
+              <legend>Alignment type</legend>
+              <label><input type="radio" name="alignment-type" value="permanent" checked={alignmentType === "permanent"} onChange={() => setAlignmentType("permanent")} /> Permanent</label>
+              <label><input type="radio" name="alignment-type" value="temporary" checked={alignmentType === "temporary"} onChange={() => setAlignmentType("temporary")} /> Temporary Coverage</label>
+            </fieldset>
+            {alignmentType === "temporary" && (
+              <div className="coverage-field">
+                <label className="field-label" htmlFor="coverage-for">Coverage is for</label>
+                <p className="field-hint">Choose the team member receiving temporary coverage.</p>
+                <div className="select-shell">
+                  <select id="coverage-for" value={coverageForMemberId} onChange={(event) => setCoverageForMemberId(event.target.value)}>
+                    <option value="">Choose a team member…</option>
+                    {members.filter((item) => item.id !== pendingAlignment.memberId).map((item) =>
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="cancel-button" onClick={() => setPendingAlignment(null)}>Cancel</button>
+              <button type="button" className="confirm-button" disabled={alignmentType === "temporary" && !coverageForMemberId} onClick={confirmAlignment}>Confirm alignment</button>
+            </div>
+          </section>
+        </div>
+      )}
       <footer className="app-footer"><span>TEAM CAPACITY PLANNER</span><span>Changes are saved in this browser.</span></footer>
     </main>
   );
