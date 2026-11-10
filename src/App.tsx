@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CSSProperties } from "react";
+import "./App.css";
 
 type Member = {
   id: string;
@@ -23,15 +23,20 @@ const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
 
 const initialMembers: Member[] = [
-  { id: "m1", name: "Alex Morgan", role: "Designer", quarterlyHours: { [currentQuarter]: 480 } },
-  { id: "m2", name: "Jamie Lee", role: "Engineer", quarterlyHours: { [currentQuarter]: 480 } },
-  { id: "m3", name: "Sam Rivera", role: "Project Manager", quarterlyHours: { [currentQuarter]: 384 } },
+  { id: "m1", name: "Amanda", role: "Design Lead", quarterlyHours: { [currentQuarter]: 480 } },
+  { id: "m2", name: "Julie", role: "Engineering", quarterlyHours: { [currentQuarter]: 480 } },
+  { id: "m3", name: "Misti", role: "Product Operations", quarterlyHours: { [currentQuarter]: 384 } },
+  { id: "m4", name: "Sam", role: "Program Management", quarterlyHours: { [currentQuarter]: 384 } },
+  { id: "m5", name: "Darrell", role: "Customer Success", quarterlyHours: { [currentQuarter]: 384 } },
 ];
 
 const initialCustomers: Customer[] = [
-  { id: "c1", name: "Northstar", image: "", memberId: "m1", temperature: 4, tickets: { [currentQuarter]: 12 } },
-  { id: "c2", name: "Acme", image: "", memberId: "m2", temperature: 8, tickets: { [currentQuarter]: 24 } },
-  { id: "c3", name: "Brightside", image: "", memberId: "m3", temperature: 3, tickets: { [currentQuarter]: 7 } },
+  { id: "c1", name: "Bank", image: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: { [currentQuarter]: 12 } },
+  { id: "c2", name: "Edu Institution", image: "https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=240&q=85", memberId: "m2", temperature: 6, tickets: { [currentQuarter]: 24 } },
+  { id: "c3", name: "Hospital", image: "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=240&q=85", memberId: "m3", temperature: 3, tickets: { [currentQuarter]: 7 } },
+  { id: "c4", name: "Bigger Bank", image: "https://images.unsplash.com/photo-1444653614773-995cb1ef9efa?auto=format&fit=crop&w=240&q=85", memberId: "m4", temperature: 7, tickets: { [currentQuarter]: 18 } },
+  { id: "c5", name: "Smaller Bank", image: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=240&q=85", memberId: "m5", temperature: 5, tickets: { [currentQuarter]: 9 } },
+  { id: "c6", name: "Retail Store", image: "https://images.unsplash.com/photo-1604719312566-8912e9c8a9a9?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: { [currentQuarter]: 15 } },
 ];
 
 function readSaved<T>(key: string, fallback: T): T {
@@ -41,6 +46,32 @@ function readSaved<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function loadMembers() {
+  const saved = readSaved("capacity-members", initialMembers);
+  const existingIds = new Set(saved.map((member) => member.id));
+  const migrated = saved.map((member) => {
+    const starter = initialMembers.find((item) => item.id === member.id);
+    return starter ? { ...member, name: starter.name, role: starter.role } : member;
+  });
+  return [...migrated, ...initialMembers.filter((member) => !existingIds.has(member.id))];
+}
+
+function loadCustomers() {
+  const saved = readSaved("capacity-customers", initialCustomers);
+  const existingIds = new Set(saved.map((customer) => customer.id));
+  const migrated = saved.map((customer) => {
+    const starter = initialCustomers.find((item) => item.id === customer.id);
+    return starter
+      ? { ...customer, name: starter.name, image: customer.image || starter.image }
+      : customer;
+  });
+  return [...migrated, ...initialCustomers.filter((customer) => !existingIds.has(customer.id))];
+}
+
+function defaultCustomerImage(name: string) {
+  return initialCustomers.find((customer) => customer.name.toLowerCase() === name.toLowerCase())?.image ?? "";
 }
 
 function ticketPoints(tickets: number) {
@@ -60,8 +91,8 @@ function parseCsvLine(line: string) {
 }
 
 export default function App() {
-  const [members, setMembers] = useState<Member[]>(() => readSaved("capacity-members", initialMembers));
-  const [customers, setCustomers] = useState<Customer[]>(() => readSaved("capacity-customers", initialCustomers));
+  const [members, setMembers] = useState<Member[]>(loadMembers);
+  const [customers, setCustomers] = useState<Customer[]>(loadCustomers);
   const [quarter, setQuarter] = useState(currentQuarter);
   const [newMember, setNewMember] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
@@ -113,7 +144,7 @@ export default function App() {
           customer = {
             id: `c${Date.now()}-${Math.random()}`,
             name,
-            image: imageIndex >= 0 ? cells[imageIndex] ?? "" : "",
+            image: imageIndex >= 0 ? cells[imageIndex] ?? "" : defaultCustomerImage(name),
             memberId: members[0]?.id ?? "",
             temperature: 5,
             tickets: {},
@@ -144,112 +175,95 @@ export default function App() {
 
   return (
     <main className="app">
-      <style>{`
-        * { box-sizing: border-box; }
-        body { margin: 0; background: #f5f7fb; color: #172033; font-family: system-ui, sans-serif; }
-        .app { max-width: 1150px; margin: auto; padding: 32px 22px; }
-        header, .toolbar, .member-heading, .customer-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-        h1 { margin: 0 0 6px; font-size: 28px; }
-        h2 { font-size: 18px; margin: 0; }
-        .muted { color: #667085; font-size: 14px; }
-        .toolbar { flex-wrap: wrap; margin: 24px 0; }
-        .summary, .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; }
-        .summary-card, .card { background: white; border: 1px solid #e4e7ec; border-radius: 14px; padding: 18px; }
-        .summary-card strong { display: block; font-size: 24px; margin-top: 5px; }
-        .section-title { margin: 30px 0 14px; }
-        .member-heading { justify-content: flex-start; }
-        .avatar { width: 58px; height: 58px; flex: 0 0 58px; border: 2px solid #d0d5dd; border-radius: 50%; display: grid; place-items: center; font-weight: 700; overflow: hidden; background-color: #eef2ff; background-repeat: no-repeat; background-size: 100% 100%; }
-        .customer-avatar { width: 46px; height: 46px; flex-basis: 46px; background: #e8efff; }
-        .member-info { flex: 1; }
-        label { display: block; font-size: 13px; color: #475467; margin: 12px 0 5px; }
-        input, select, button { font: inherit; }
-        input[type="text"], input[type="number"], select { border: 1px solid #d0d5dd; border-radius: 8px; padding: 9px 10px; background: white; }
-        input[type="number"] { width: 110px; }
-        button, .upload { display: inline-block; border: 0; border-radius: 8px; padding: 10px 13px; background: #3448c5; color: white; cursor: pointer; }
-        .upload input { display: none; }
-        .member-metrics { display: flex; justify-content: space-between; gap: 8px; margin: 14px 0; font-size: 13px; }
-        .customer { border-top: 1px solid #eaecf0; padding-top: 12px; margin-top: 12px; }
-        .customer-top { justify-content: flex-start; }
-        .customer-name { flex: 1; font-weight: 600; }
-        .temp-control { display: flex; align-items: center; gap: 7px; color: #667085; font-size: 12px; }
-        .temp-slider { width: 100px; accent-color: #dc3545; }
-        .customer-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .customer-fields input, .customer-fields select { width: 100%; }
-        .add-row { display: flex; gap: 8px; margin-top: 16px; }
-        .add-row input { flex: 1; min-width: 0; }
-        @media (max-width: 560px) { .app { padding: 22px 14px; } header { align-items: flex-start; flex-direction: column; } }
-      `}</style>
-
-      <header>
-        <div>
-          <h1>Team Capacity Planner</h1>
-          <div className="muted">Quarterly team workload and customer overview</div>
+      <header className="app-header">
+        <div className="brand-mark" aria-hidden="true">CP</div>
+        <div className="header-copy">
+          <span className="eyebrow">OPERATIONS / CAPACITY</span>
+          <h1>Team capacity</h1>
+          <p>Quarterly workload, ownership, and customer temperature.</p>
         </div>
-        <select aria-label="Planning quarter" value={quarter} onChange={(event) => setQuarter(event.target.value)}>
-          {quarters.map((item) => <option key={item}>{item}</option>)}
-        </select>
+        <div className="quarter-control">
+          <label htmlFor="planning-quarter">Planning quarter</label>
+          <p>Choose the period shown across the planner.</p>
+          <div className="select-shell">
+            <select id="planning-quarter" value={quarter} onChange={(event) => setQuarter(event.target.value)}>
+              {quarters.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+        </div>
       </header>
 
-      <div className="toolbar">
-        <span className="muted">Customer workload = ticket points + temperature points. Maximum capacity: 10 points per member.</span>
-        <label className="upload">
-          Import quarterly tickets CSV
+      <section className="toolbar" aria-label="Planner tools">
+        <div>
+          <span className="eyebrow">PORTFOLIO LOAD</span>
+          <p>Workload combines ticket points and customer temperature, measured against 10 points per person.</p>
+        </div>
+        <label className="upload-button">
+          <span aria-hidden="true">↑</span> Import tickets CSV
           <input type="file" accept=".csv,text/csv" onChange={(event) => importCsv(event.target.files?.[0])} />
         </label>
+      </section>
+
+      <section className="summary" aria-label="Quarter summary">
+        <div className="summary-item"><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong></div>
+        <div className="summary-item"><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong></div>
+        <div className="summary-item"><span className="eyebrow">ACTIVE QUARTER</span><strong>{quarter}</strong></div>
+      </section>
+
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">PEOPLE & OWNERSHIP</span>
+          <h2>Team capacity</h2>
+        </div>
+        <span className="section-note">{customers.length} customer relationships</span>
       </div>
-
-      <div className="summary">
-        <div className="summary-card"><span className="muted">Team members</span><strong>{members.length}</strong></div>
-        <div className="summary-card"><span className="muted">Customers</span><strong>{customers.length}</strong></div>
-        <div className="summary-card"><span className="muted">Quarter</span><strong>{quarter}</strong></div>
-      </div>
-
-      <h2 className="section-title">Team capacity</h2>
-      <section className="grid">
-        {memberStats.map(({ member, assigned, used, available, fill }) => {
-          const avatarStyle: CSSProperties = {
-            backgroundImage: `linear-gradient(to top, rgba(52,72,197,.5) ${fill}%, transparent ${fill}%)`,
-          };
-          return (
-            <article className="card" key={member.id}>
-              <div className="member-heading">
-                <div className="avatar" style={avatarStyle} title={`${Math.round(fill)}% capacity used`}>
-                  {initials(member.name)}
-                </div>
-                <div className="member-info">
-                  <h2>{member.name}</h2>
-                  <span className="muted">{member.role}</span>
-                </div>
+      <section className="member-grid" aria-label="Team capacity by member">
+        {memberStats.map(({ member, assigned, used, available, fill }) => (
+          <article className="member-card" key={member.id}>
+            <div className="member-heading">
+              <div className="member-avatar" title={`${Math.round(fill)}% capacity used`}>{initials(member.name)}</div>
+              <div className="member-info">
+                <h3>{member.name}</h3>
+                <span>{member.role}</span>
               </div>
+              <span className="customer-count">{assigned.length.toString().padStart(2, "0")}</span>
+            </div>
 
-              <div className="member-metrics">
-                <span>Used: <b>{used} / 10 pts</b></span>
-                <span>Available: <b>{available}%</b></span>
-              </div>
+            <div className="capacity-summary">
+              <div><span>Capacity used</span><strong>{used} <small>/ 10 pts</small></strong></div>
+              <div className="available-value"><span>Available</span><strong>{available}%</strong></div>
+            </div>
+            <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={10} aria-valuenow={Math.min(used, 10)}>
+              <span style={{ width: `${fill}%` }} />
+            </div>
 
-              <label>Quarterly capacity (hours)</label>
-              <input
-                type="number"
-                min="0"
-                value={member.quarterlyHours[quarter] ?? 0}
-                onChange={(event) => updateHours(member.id, Number(event.target.value))}
-              />
+            <label className="field-label" htmlFor={`hours-${member.id}`}>Quarterly capacity</label>
+            <p className="field-hint">Available working hours for {quarter}.</p>
+            <div className="hours-input"><input
+              id={`hours-${member.id}`}
+              type="number"
+              min="0"
+              value={member.quarterlyHours[quarter] ?? 0}
+              onChange={(event) => updateHours(member.id, Number(event.target.value))}
+            /><span>hours</span></div>
 
-              {assigned.map((customer) => {
-                const tickets = customer.tickets[quarter] ?? 0;
-                return (
-                  <div className="customer" key={customer.id}>
-                    <div className="customer-top">
-                      <div
-                        className="avatar customer-avatar"
-                        style={customer.image ? { backgroundImage: `url("${customer.image}")` } : undefined}
-                        title={customer.name}
-                      >
-                        {!customer.image && initials(customer.name)}
-                      </div>
+            {assigned.map((customer) => {
+              const tickets = customer.tickets[quarter] ?? 0;
+              return (
+                <div className="customer" key={customer.id}>
+                  <div className="customer-top">
+                    <div className="customer-avatar" title={customer.name}>
+                      {customer.image && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                      <span>{initials(customer.name)}</span>
+                    </div>
+                    <div className="customer-identity">
                       <span className="customer-name">{customer.name}</span>
-                      <div className="temp-control">
-                        <span>Cool</span>
+                      <span className="customer-subtitle">Customer account</span>
+                    </div>
+                    <div className="temperature-control">
+                      <span className="temperature-value">{customer.temperature}<small>/10</small></span>
+                      <div className="temperature-rail">
+                        <span className="temperature-end hot">HOT</span>
                         <input
                           className="temp-slider"
                           type="range"
@@ -257,60 +271,67 @@ export default function App() {
                           max="10"
                           value={customer.temperature}
                           aria-label={`${customer.name} temperature`}
+                          aria-valuetext={`${customer.temperature} out of 10`}
                           onChange={(event) => updateCustomer(customer.id, { temperature: Number(event.target.value) })}
                         />
-                        <span>Hot</span>
-                        <b>{customer.temperature}/10</b>
-                      </div>
-                    </div>
-                    <div className="customer-fields">
-                      <div>
-                        <label>{quarter} tickets: {tickets} · {ticketPoints(tickets)} pts</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={tickets}
-                          aria-label={`${customer.name} ticket count`}
-                          onChange={(event) => updateCustomer(customer.id, {
-                            tickets: { ...customer.tickets, [quarter]: Number(event.target.value) },
-                          })}
-                        />
-                      </div>
-                      <div>
-                        <label>Customer image URL</label>
-                        <input
-                          type="text"
-                          placeholder="Optional image URL"
-                          value={customer.image}
-                          onChange={(event) => updateCustomer(customer.id, { image: event.target.value })}
-                        />
+                        <span className="temperature-end cool">COOL</span>
                       </div>
                     </div>
                   </div>
-                );
-              })}
+                  <div className="customer-fields">
+                    <div>
+                      <label className="field-label" htmlFor={`tickets-${customer.id}`}>Quarterly tickets</label>
+                      <p className="field-hint">{tickets} tickets · {ticketPoints(tickets)} workload pts</p>
+                      <input
+                        id={`tickets-${customer.id}`}
+                        type="number"
+                        min="0"
+                        value={tickets}
+                        onChange={(event) => updateCustomer(customer.id, {
+                          tickets: { ...customer.tickets, [quarter]: Number(event.target.value) },
+                        })}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor={`image-${customer.id}`}>Image URL</label>
+                      <p className="field-hint">Optional account image.</p>
+                      <input
+                        id={`image-${customer.id}`}
+                        type="url"
+                        placeholder="https://…"
+                        value={customer.image}
+                        onChange={(event) => updateCustomer(customer.id, { image: event.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
 
-              <div className="add-row">
+            <div className="assignment-control">
+              <label className="field-label" htmlFor={`assign-${member.id}`}>Reassign a customer</label>
+              <p className="field-hint">Move an account from another owner.</p>
+              <div className="select-shell">
                 <select
-                  aria-label={`Assign customer to ${member.name}`}
+                  id={`assign-${member.id}`}
                   value=""
                   onChange={(event) => {
                     if (event.target.value) updateCustomer(event.target.value, { memberId: member.id });
                   }}
                 >
-                  <option value="">Assign existing customer…</option>
+                  <option value="">Choose a customer…</option>
                   {customers.filter((customer) => customer.memberId !== member.id).map((customer) =>
                     <option key={customer.id} value={customer.id}>{customer.name}</option>
                   )}
                 </select>
               </div>
-            </article>
-          );
-        })}
+            </div>
+          </article>
+        ))}
       </section>
 
-      <div className="grid" style={{ marginTop: 16 }}>
-        <form className="card" onSubmit={(event) => {
+      <section className="management-grid" aria-label="Manage roster and customers">
+        <form className="management-panel" onSubmit={(event) => {
           event.preventDefault();
           if (!newMember.trim()) return;
           setMembers((all) => [...all, {
@@ -319,29 +340,34 @@ export default function App() {
           }]);
           setNewMember("");
         }}>
+          <span className="eyebrow">ROSTER</span>
           <h2>Add team member</h2>
+          <p>Include another person in quarterly capacity planning.</p>
           <div className="add-row">
-            <input value={newMember} onChange={(event) => setNewMember(event.target.value)} placeholder="Name" />
-            <button type="submit">Add</button>
+            <input aria-label="New team member name" value={newMember} onChange={(event) => setNewMember(event.target.value)} placeholder="Name" />
+            <button type="submit">Add member</button>
           </div>
         </form>
 
-        <form className="card" onSubmit={(event) => {
+        <form className="management-panel" onSubmit={(event) => {
           event.preventDefault();
           if (!newCustomer.trim()) return;
           setCustomers((all) => [...all, {
-            id: `c${Date.now()}`, name: newCustomer.trim(), image: "",
+            id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
             memberId: members[0]?.id ?? "", temperature: 5, tickets: {},
           }]);
           setNewCustomer("");
         }}>
+          <span className="eyebrow">PORTFOLIO</span>
           <h2>Add customer</h2>
+          <p>New accounts start with a neutral temperature score.</p>
           <div className="add-row">
-            <input value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} placeholder="Customer name" />
-            <button type="submit">Add</button>
+            <input aria-label="New customer name" value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} placeholder="Customer name" />
+            <button type="submit">Add customer</button>
           </div>
         </form>
-      </div>
+      </section>
+      <footer className="app-footer"><span>TEAM CAPACITY PLANNER</span><span>Changes are saved in this browser.</span></footer>
     </main>
   );
 }
