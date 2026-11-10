@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import "./App.css";
 
 type Member = {
@@ -27,11 +28,11 @@ const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
 
 const initialMembers: Member[] = [
-  { id: "m1", name: "Amanda", role: "Design Lead", quarterlyHours: { [currentQuarter]: 480 } },
-  { id: "m2", name: "Julie", role: "Engineering", quarterlyHours: { [currentQuarter]: 480 } },
-  { id: "m3", name: "Misti", role: "Product Operations", quarterlyHours: { [currentQuarter]: 384 } },
-  { id: "m4", name: "Sam", role: "Program Management", quarterlyHours: { [currentQuarter]: 384 } },
-  { id: "m5", name: "Darrell", role: "Customer Success", quarterlyHours: { [currentQuarter]: 384 } },
+  { id: "m1", name: "Amanda", role: "Design Lead", quarterlyHours: { [currentQuarter]: 82 } },
+  { id: "m2", name: "Julie", role: "Engineering", quarterlyHours: { [currentQuarter]: 76 } },
+  { id: "m3", name: "Misti", role: "Product Operations", quarterlyHours: { [currentQuarter]: 88 } },
+  { id: "m4", name: "Sam", role: "Program Management", quarterlyHours: { [currentQuarter]: 64 } },
+  { id: "m5", name: "Darrell", role: "Customer Success", quarterlyHours: { [currentQuarter]: 92 } },
 ];
 
 const initialCustomers: Customer[] = [
@@ -52,12 +53,24 @@ function readSaved<T>(key: string, fallback: T): T {
   }
 }
 
+function clampScaleValue(value: number, max: number) {
+  return Math.max(0, Math.min(max, Number.isFinite(value) ? value : 0));
+}
+
 function loadMembers() {
   const saved = readSaved("capacity-members", initialMembers);
   const existingIds = new Set(saved.map((member) => member.id));
   const migrated = saved.map((member) => {
     const starter = initialMembers.find((item) => item.id === member.id);
-    return starter ? { ...member, name: starter.name, role: starter.role } : member;
+    const quarterlyHours = Object.fromEntries(Object.entries(member.quarterlyHours ?? {}).map(([period, hours]) => [
+      period,
+      clampScaleValue(hours, 100),
+    ]));
+    return {
+      ...member,
+      ...(starter ? { name: starter.name, role: starter.role } : {}),
+      quarterlyHours,
+    };
   });
   return [...migrated, ...initialMembers.filter((member) => !existingIds.has(member.id))];
 }
@@ -199,7 +212,7 @@ export default function App() {
         continue;
       }
       const rowQuarter = cells[quarterIndex]?.trim() || quarter;
-      updates.set(member.id, { ...updates.get(member.id), [rowQuarter]: hours });
+      updates.set(member.id, { ...updates.get(member.id), [rowQuarter]: clampScaleValue(hours, 100) });
       importedRows++;
     }
 
@@ -234,6 +247,7 @@ export default function App() {
       used,
       available: Math.max(0, Math.round((1 - used / 10) * 100)),
       fill: Math.min(100, (used / 10) * 100),
+      sessionHours: clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100),
     };
   });
 
@@ -335,15 +349,18 @@ export default function App() {
         <span className="section-note">{customers.length} customer relationships</span>
       </div>
       <section className="member-grid" aria-label="Team capacity by member">
-        {memberStats.map(({ member, assigned, used, available, fill }) => (
+        {memberStats.map(({ member, assigned, used, available, fill, sessionHours }) => (
           <article className="member-card" key={member.id}>
             <div className="member-heading">
-              <div
-                className="member-avatar"
-                style={{ backgroundImage: `linear-gradient(to top, rgba(111,70,166,.5) ${fill}%, transparent ${fill}%)` }}
-                title={`${Math.round(fill)}% capacity used, ${available}% available`}
-                aria-label={`${member.name}: ${Math.round(fill)}% capacity used`}
-              >{initials(member.name)}</div>
+              <div className="member-profile">
+                <span className={`available-percent ${available < 25 ? "available-percent-low" : "available-percent-good"}`}>{available}% available</span>
+                <div
+                  className="member-avatar"
+                  style={{ backgroundImage: `linear-gradient(to top, rgba(111,70,166,.5) ${fill}%, transparent ${fill}%)` }}
+                  title={`${Math.round(fill)}% capacity used, ${available}% available`}
+                  aria-label={`${member.name}: ${Math.round(fill)}% capacity used`}
+                >{initials(member.name)}</div>
+              </div>
               <div className="member-info">
                 <h3>{member.name}</h3>
                 <span>{member.role}</span>
@@ -353,24 +370,39 @@ export default function App() {
 
             <div className="capacity-summary">
               <div><span>Capacity used</span><strong>{used} <small>/ 10 pts</small></strong></div>
-              <div className="available-value"><span>Available</span><strong>{available}%</strong></div>
             </div>
             <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={10} aria-valuenow={Math.min(used, 10)}>
               <span style={{ width: `${fill}%` }} />
             </div>
 
-            <label className="field-label" htmlFor={`hours-${member.id}`}>Session Hours this Quarter</label>
-            <p className="field-hint">Planned session hours for {quarter}.</p>
-            <div className="hours-input"><input
-              id={`hours-${member.id}`}
-              type="number"
-              min="0"
-              value={member.quarterlyHours[quarter] ?? 0}
-              onChange={(event) => updateHours(member.id, Number(event.target.value))}
-            /><span>hours</span></div>
+            <div className="session-hours-field">
+              <div className="scale-heading">
+                <label className="field-label" htmlFor={`hours-${member.id}`}>Session Hours this Quarter</label>
+                <output htmlFor={`hours-${member.id}`}>{sessionHours} hrs</output>
+              </div>
+              <p className="field-hint">Quarterly session-hour plan.</p>
+              <div className="range-control hours-range">
+                <input
+                  id={`hours-${member.id}`}
+                  className="measurement-slider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={sessionHours}
+                  style={{ "--range-progress": `${sessionHours}%` } as CSSProperties}
+                  aria-label={`${member.name} session hours this quarter`}
+                  aria-valuetext={`${sessionHours} hours; 80-hour goal`}
+                  onChange={(event) => updateHours(member.id, Number(event.target.value))}
+                />
+                <span className="goal-marker" aria-hidden="true" />
+              </div>
+              <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
+            </div>
 
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
+              const ticketScaleValue = clampScaleValue(tickets, 30);
+              const ticketLabel = tickets >= 30 ? "30+" : String(tickets);
               return (
                 <div className="customer" key={customer.id}>
                   <div className="customer-top">
@@ -389,7 +421,7 @@ export default function App() {
                     <div className="temperature-control">
                       <span className="temperature-value">{customer.temperature}<small>/10</small></span>
                       <div className="temperature-rail">
-                        <span className="temperature-end hot">HOT</span>
+                        <span className="temperature-end cool">COOL</span>
                         <input
                           className="temp-slider"
                           type="range"
@@ -400,35 +432,33 @@ export default function App() {
                           aria-valuetext={`${customer.temperature} out of 10`}
                           onChange={(event) => updateCustomer(customer.id, { temperature: Number(event.target.value) })}
                         />
-                        <span className="temperature-end cool">COOL</span>
+                        <span className="temperature-end hot">HOT</span>
                       </div>
                     </div>
                   </div>
-                  <div className="customer-fields">
-                    <div>
-                      <label className="field-label" htmlFor={`tickets-${customer.id}`}>Quarterly tickets</label>
-                      <p className="field-hint">{tickets} tickets · {ticketPoints(tickets)} workload pts</p>
+                  <div className="ticket-scale-field">
+                    <div className="scale-heading">
+                      <label className="field-label" htmlFor={`tickets-${customer.id}`}>Total tickets this quarter</label>
+                      <output htmlFor={`tickets-${customer.id}`}>{ticketLabel}</output>
+                    </div>
+                    <div className="range-control ticket-range">
                       <input
                         id={`tickets-${customer.id}`}
-                        type="number"
+                        className="measurement-slider"
+                        type="range"
                         min="0"
-                        value={tickets}
+                        max="30"
+                        value={ticketScaleValue}
+                        style={{ "--range-progress": `${(ticketScaleValue / 30) * 100}%` } as CSSProperties}
+                        aria-label={`${customer.name} total tickets this quarter`}
+                        aria-valuetext={tickets >= 30 ? "30 or more tickets" : `${tickets} tickets`}
                         onChange={(event) => updateCustomer(customer.id, {
                           tickets: { ...customer.tickets, [quarter]: Number(event.target.value) },
                         })}
                       />
                     </div>
-                    <div>
-                      <label className="field-label" htmlFor={`image-${customer.id}`}>Image URL</label>
-                      <p className="field-hint">Optional account image.</p>
-                      <input
-                        id={`image-${customer.id}`}
-                        type="url"
-                        placeholder="https://…"
-                        value={customer.image}
-                        onChange={(event) => updateCustomer(customer.id, { image: event.target.value })}
-                      />
-                    </div>
+                    <div className="scale-labels"><span>0</span><span>30+</span></div>
+                    <p className="field-hint ticket-points">{ticketPoints(tickets)} workload pts</p>
                   </div>
                 </div>
               );
