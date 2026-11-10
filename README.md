@@ -1,23 +1,25 @@
 # Team Capacity Planner
 
-A browser-based quarterly planner for reviewing team workload and customer ownership. It includes a starter roster of Amanda, Julie, Misti, Sam, and Darrell, with six sample customer accounts.
+A browser-based quarterly planner for tracking session hours, customer tickets, support designations, and team ownership. The starter roster includes Amanda, Julie, Misti, Sam, and Darrell, all with the title Designated Support Engineer.
 
 ## What it does
 
 - View team capacity, assigned customers, and workload for the selected quarter.
-- Set each person's session hours for the selected quarter on a 0–100 scale, with an 80-hour goal marker.
-- Review each customer's total tickets on a 0–30+ scale and adjust customer temperature on a horizontal 1–10 scale, from cool blue to hot red.
+- Import each person's quarterly session hours from CSV. The 0–100 scale is read-only and marks the 80-hour goal.
+- Import ticket rows from CSV. Each matched row adds one ticket to one customer; matching uses the `Account Name` column and requires an unambiguous 50% or better name match.
+- Review each customer's total opened tickets on a 0–30+ scale and adjust customer temperature on a horizontal 1–10 scale, from cool blue to hot red.
 - See available capacity above each team member avatar; values below 25% are red and values at or above 25% are green.
-- Align customers permanently or assign temporary coverage for another team member.
-- Import customer ticket data or team session hours from separate CSV files.
-- Add team members and customer accounts from the roster and portfolio panels near the import controls.
+- Search and select a global timezone when adding a team member.
+- Assign customer programs and alignment support designations with multi-select checklists.
+- Align customers permanently or provide temporary coverage for another team member. Backup Coverage also requires a timezone.
+- Use separate ticket and session-hour CSV import buttons; session hours use a stop-clock icon.
 - Save changes in the current browser using local storage.
 
 Workload is calculated as ticket points plus temperature points. Ticket counts below 10 are worth 1 point, 10–19 are worth 2, 20–30 are worth 3, and more than 30 are worth 4. A member's planning capacity is 10 points. The capacity indicator is capped visually at 100%; available capacity cannot fall below 0%.
 
 ## Screenshots
 
-The dashboard overview shows the session-hour goal, available-capacity bubbles, and customer controls. The customer image URL editor has been removed; existing account images remain visible.
+The dashboard overview shows the scale illustration, CSV import controls, member timezones, session-hour scales, and customer controls. Customer photos remain visible without an image URL editor.
 
 ![Team capacity dashboard overview](public/planner-overview.png)
 
@@ -25,27 +27,32 @@ Available capacity appears above each member bubble. Red indicates less than 25%
 
 ![Available capacity thresholds and member bubbles](public/availability-thresholds.png)
 
-Session hours run from 0 to 100, with the 80-hour goal line called out on the scale.
+Roster setup includes a searchable global timezone list. The portfolio form includes the five selectable customer programs.
+
+![Searchable team timezone and customer program options](public/team-timezone-programs.png)
+
+Session hours are CSV-controlled from 0 to 100, with the 80-hour goal line called out on the scale.
 
 ![Session hours scale and 80-hour goal](public/session-hours-scale.png)
 
-Customer temperature remains on the existing cool-blue to hot-red scale, now horizontal. Ticket volume runs from 0 to 30+, without an image URL editor in the customer panel.
+Customer temperature keeps its cool-blue to hot-red colors on the wider horizontal scale. Ticket volume runs from 0 to 30+.
 
 ![Horizontal customer temperature and ticket scales](public/customer-scales.png)
 
 ## CSV import
 
-Customer ticket CSV files must include `customer` and `tickets` columns. The optional `quarter` column selects the period for a row; if omitted, the currently selected quarter is used. The optional `image` column supplies a customer image URL.
+Ticket CSV files must include an `Account Name` column. Each non-empty account row contributes exactly one ticket to a single dashboard customer. Names are normalized and compared with edit-distance similarity; exact names take priority, and contained account-name fragments receive a strong match score. Rows below 50% similarity or with tied best matches are skipped; they are never assigned to multiple customers. An optional `quarter` column selects the period; if omitted, the selected quarter is used.
 
 ```csv
-customer,tickets,quarter,image
-Bank,12,2026-Q4,https://example.com/bank.jpg
-Hospital,7,2026-Q4,
+Account Name,Quarter
+Bank,2026-Q4
+Bank - Downtown,2026-Q4
+Hospital,2026-Q4
 ```
 
-Rows update matching customer accounts by name, or create a new account assigned to the first team member. Ticket counts are stored by quarter.
+Ticket import only updates existing dashboard customers. Each matched row increments that customer's ticket total by one for the row's quarter.
 
-Session-hour CSV files must include `member` and `hours` columns. The optional `quarter` column selects the period; if omitted, the selected quarter is used. `team member` or `name` can be used instead of `member`, and `session hours` can be used instead of `hours`. Member names are matched case-insensitively against the roster. Values above 100 are capped at 100; invalid rows and rows for unknown members are skipped and reported.
+Session-hour CSV files must include `member` and `hours` columns. The optional `quarter` column selects the period; if omitted, the selected quarter is used. `team member` or `name` can be used instead of `member`, and `session hours` can be used instead of `hours`. Member names are matched case-insensitively. Hours from multiple rows for the same member and quarter are summed, then capped at 100 for the scale. Invalid rows and rows for unknown members are skipped and reported.
 
 ```csv
 member,hours,quarter
@@ -53,9 +60,13 @@ Amanda,120,2026-Q4
 Julie,96,2026-Q4
 ```
 
-## Customer alignment
+## Customer programs and alignment
 
-Choose a customer in a team member's **Align a Customer** menu to open a confirmation prompt. A permanent alignment moves the customer to that member. Temporary coverage also records which other team member the coverage is for. Confirming the prompt applies and saves the alignment; canceling leaves the current assignment unchanged.
+When adding a customer, check any applicable program: Legacy Gold SLA, Legacy Platinum SLA, Base SLO, Advanced SLO, and Platinum SLO.
+
+Choose a customer in a team member's **Align a Customer** menu to open the confirmation prompt. Choose Permanent or Temporary Coverage, then select any applicable support designation: Legacy Designated Support Engineer (DSE), Advanced Support Focal (ASF), Platinum Support Experience Engineer (PSEE), or Backup Coverage. Temporary Coverage also asks which teammate is being covered. Selecting Backup Coverage requires a searchable global timezone. Confirming saves the alignment and selections; canceling leaves the assignment unchanged.
+
+New team members must be assigned a timezone from the searchable global timezone list. The team role is set to Designated Support Engineer.
 
 ## Run locally
 
