@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import { useRef } from "react";
 import type { CSSProperties } from "react";
 import { toPng } from "html-to-image";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import "./App.css";
 
 type Member = {
@@ -89,6 +92,38 @@ function getTimeZones() {
 }
 
 const timeZones = getTimeZones();
+const timezoneCoordinates: Record<string, [number, number]> = {
+  UTC: [0, 0],
+  "Africa/Johannesburg": [-26.2, 28.0],
+  "America/Anchorage": [61.2, -149.9],
+  "America/Los_Angeles": [34.1, -118.2],
+  "America/Denver": [39.7, -105.0],
+  "America/Chicago": [41.9, -87.6],
+  "America/New_York": [40.7, -74.0],
+  "America/Toronto": [43.7, -79.4],
+  "America/Sao_Paulo": [-23.6, -46.6],
+  "Europe/London": [51.5, -0.1],
+  "Europe/Paris": [48.9, 2.4],
+  "Europe/Berlin": [52.5, 13.4],
+  "Europe/Helsinki": [60.2, 24.9],
+  "Europe/Istanbul": [41.0, 29.0],
+  "Asia/Dubai": [25.2, 55.3],
+  "Asia/Riyadh": [24.7, 46.7],
+  "Asia/Karachi": [24.9, 67.0],
+  "Asia/Kolkata": [22.6, 88.4],
+  "Asia/Singapore": [1.3, 103.8],
+  "Asia/Hong_Kong": [22.3, 114.2],
+  "Asia/Shanghai": [31.2, 121.5],
+  "Asia/Seoul": [37.6, 127.0],
+  "Asia/Tokyo": [35.7, 139.7],
+  "Australia/Perth": [-31.9, 115.9],
+  "Australia/Sydney": [-33.9, 151.2],
+  "Pacific/Auckland": [-36.9, 174.8],
+};
+
+function coordinatesForTimezone(timezone?: string): [number, number] {
+  return timezoneCoordinates[timezone ?? "UTC"] ?? timezoneCoordinates.UTC;
+}
 
 const initialMembers: Member[] = [
   { id: "m1", name: "Amanda", role: "Designated Support Engineer", timezone: "America/Los_Angeles", quarterlyHours: { [currentQuarter]: 82 } },
@@ -265,12 +300,14 @@ export default function App() {
   const [listDialog, setListDialog] = useState<ListDialog>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  const [manualTicketNumbers, setManualTicketNumbers] = useState("");
+  const [manualTicketCount, setManualTicketCount] = useState("");
   const [manualTicketMemberId, setManualTicketMemberId] = useState("");
   const [manualTicketCustomerId, setManualTicketCustomerId] = useState("");
   const [manualHoursCount, setManualHoursCount] = useState("");
   const [manualHoursMemberId, setManualHoursMemberId] = useState("");
   const [emailReport, setEmailReport] = useState<ReportSnapshot | null>(null);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
@@ -278,9 +315,56 @@ export default function App() {
   const [coverageForMemberId, setCoverageForMemberId] = useState("");
   const [selectedAlignmentPrograms, setSelectedAlignmentPrograms] = useState<string[]>([]);
   const [backupCoverageTimezone, setBackupCoverageTimezone] = useState("");
+  const mapContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => localStorage.setItem("capacity-members", JSON.stringify(members)), [members]);
   useEffect(() => localStorage.setItem("capacity-customers", JSON.stringify(customers)), [customers]);
+  useEffect(() => {
+    if (!mapOpen || !mapContainerRef.current) return;
+    const map = L.map(mapContainerRef.current, { worldCopyJump: true, minZoom: 0 });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 18,
+    }).addTo(map);
+    const locations = new Map<string, number>();
+    const markers = [
+      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.timezone ?? "UTC"}`, timezone: member.timezone, kind: "team" })),
+      ...customers.map((customer) => {
+        const owner = members.find((member) => member.id === customer.memberId);
+        const timezone = customer.backupCoverageTimezone ?? owner?.timezone ?? "UTC";
+        return { name: customer.name, detail: `Customer · ${owner?.name ?? "Unassigned"} · ${timezone}`, timezone, kind: "customer" };
+      }),
+    ];
+    for (const marker of markers) {
+      const base = coordinatesForTimezone(marker.timezone);
+      const locationKey = marker.timezone ?? "UTC";
+      const occurrence = locations.get(locationKey) ?? 0;
+      locations.set(locationKey, occurrence + 1);
+      const angle = occurrence * 2.4;
+      const radius = occurrence ? 0.8 + Math.sqrt(occurrence) * 0.55 : 0;
+      const lat = base[0] + Math.sin(angle) * radius;
+      const lng = base[1] + Math.cos(angle) * radius;
+      const icon = L.divIcon({
+        className: "team-map-leaflet-icon",
+        html: `<span class="team-map-pin ${marker.kind}"><span>${escapeHtml(initials(marker.name))}</span></span>`,
+        iconSize: [28, 38],
+        iconAnchor: [14, 36],
+      });
+      const popup = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = marker.name;
+      const detail = document.createElement("span");
+      detail.textContent = marker.detail;
+      popup.append(name, detail);
+      L.marker([lat, lng], { icon, title: `${marker.name} · ${marker.kind}` }).addTo(map).bindPopup(popup);
+    }
+    map.fitWorld({ padding: [8, 8] });
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 100);
+    return () => {
+      window.clearTimeout(resizeTimer);
+      map.remove();
+    };
+  }, [mapOpen, members, customers]);
   useEffect(() => {
     if (!actionFeedback) return;
     const timeout = window.setTimeout(() => setActionFeedback(""), 3200);
@@ -421,15 +505,14 @@ export default function App() {
     const memberId = members[0]?.id ?? "";
     setManualTicketMemberId(memberId);
     setManualTicketCustomerId(customers.find((customer) => customer.memberId === memberId)?.id ?? "");
-    setManualTicketNumbers("");
+    setManualTicketCount("");
     setActiveDialog("manual-ticket");
   }
 
   function submitManualTicket() {
-    const ticketNumbers = [...new Set(manualTicketNumbers.split(/[\n,;]+/).map((ticket) => ticket.trim()).filter(Boolean))];
-    const count = ticketNumbers.length;
+    const count = Number(manualTicketCount);
     const customer = customers.find((item) => item.id === manualTicketCustomerId && item.memberId === manualTicketMemberId);
-    if (!customer || count < 1) return;
+    if (!customer || !Number.isInteger(count) || count < 1) return;
     updateCustomer(customer.id, {
       tickets: { ...customer.tickets, [quarter]: (customer.tickets[quarter] ?? 0) + count },
     }, `${count} ticket${count === 1 ? "" : "s"} added to ${customer.name}.`);
@@ -490,7 +573,7 @@ export default function App() {
     const assigned = customers.filter((customer) => customer.memberId === member.id);
     const used = assigned.reduce(
       (sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0) + customer.temperature,
-      0,
+      clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0,
     );
     return {
       member,
@@ -514,6 +597,7 @@ export default function App() {
     const teamGrid = document.querySelector<HTMLElement>(".member-grid");
     const memberCards = Array.from(document.querySelectorAll<HTMLElement>(".member-card"));
     if (!teamGrid || memberCards.length !== memberStats.length) return;
+    setIsGeneratingReport(true);
     try {
       const options = {
         backgroundColor: "#ffffff",
@@ -527,12 +611,15 @@ export default function App() {
         image: await toPng(card, options),
       })));
       const memberUpdates = memberStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.timezone ?? "UTC"}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10)`).join(", ")}` : ""}.`
+        `${member.name} (${member.timezone ?? "UTC"}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
+      const flaggedCustomers = customers.filter((customer) => customer.flagged).map((customer) => customer.name);
+      const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
       const body = [
         `Team Capacity Report - ${quarter}`,
         `Available capacity: ${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points (${availableCapacityPercent}%).`,
         `Estimated additional customers: ${estimatedCustomersMin}-${estimatedCustomersMax} (assuming 3-6 points per customer).`,
+        flaggedNote,
         "",
         ...memberUpdates,
         "",
@@ -548,13 +635,15 @@ export default function App() {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(`Team Capacity Report - ${quarter}`)}</title>
 <style>body{margin:0;padding:32px;background:#f7f6f8;color:#17151b;font:15px/1.5 Arial,sans-serif}.report{max-width:1100px;margin:auto}.summary,.member{margin:18px 0;padding:20px;background:#fff;border:1px solid #e8e6eb}.summary img,.member img{display:block;width:100%;height:auto;margin-top:12px}.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.member{margin:0}.member h2{margin:0;font-size:18px}.member p{font-size:13px}</style></head>
 <body><main class="report"><h1>Team Capacity Report - ${escapeHtml(quarter)}</h1>
-<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>
+<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>
 <div class="members">${memberSections}</div></main></body></html>`;
       setEmailReport({ subject: `Team Capacity Report - ${quarter}`, body, html, teamImage, memberImages });
       setActiveDialog("report");
       showFeedback("Email report generated with team and member images.");
     } catch {
       showFeedback("Could not capture the dashboard images. Please retry after images finish loading.");
+    } finally {
+      setIsGeneratingReport(false);
     }
   }
 
@@ -584,7 +673,16 @@ export default function App() {
           <p>Quarterly workload, ownership, and customer temperature.</p>
         </div>
         <section className="capacity-insight" aria-label="Team capacity forecast">
-          <div className="capacity-insight-heading"><span>AVAILABLE TEAM CAPACITY</span><strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong></div>
+          <div className="capacity-insight-heading">
+            <span>AVAILABLE TEAM CAPACITY</span>
+            <div className="capacity-actions">
+              <button type="button" className="map-launch" aria-label="Open team and customer map" title="Open global team and customer map" onClick={() => setMapOpen(true)}>
+                <img src="/map-pin.svg" alt="" />
+              </button>
+              <strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong>
+              <span className="capacity-percent">{availableCapacityPercent}% available</span>
+            </div>
+          </div>
           <div className="capacity-insight-track" role="meter" aria-label="Available team capacity" aria-valuemin={0} aria-valuemax={Math.max(totalCapacityPoints, 1)} aria-valuenow={availableCapacityPoints}>
             <span style={{ width: `${availableCapacityPercent}%` }} />
           </div>
@@ -600,6 +698,12 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      <section className="summary" aria-label="Quarter summary">
+        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("members")}><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong><span className="summary-hint">View team list</span></button>
+        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("customers")}><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong><span className="summary-hint">View customer list</span></button>
+        <div className="summary-item"><span className="eyebrow">ACTIVE QUARTER</span><strong>{quarter}</strong></div>
+      </section>
 
       <section className="toolbar" aria-label="Planner tools">
         <div>
@@ -625,25 +729,15 @@ export default function App() {
           </label>
           <button type="button" className="toolbar-action" onClick={openManualTicketDialog}>+ Manual tickets</button>
           <button type="button" className="toolbar-action" onClick={openManualHoursDialog}>+ Manual hours</button>
-          <button type="button" className="toolbar-action report-action" onClick={() => void createEmailReport()}>Generate email report</button>
+          <button type="button" className="toolbar-action report-action" disabled={isGeneratingReport} onClick={() => void createEmailReport()}>
+            {isGeneratingReport && <span className="report-spinner" aria-hidden="true" />}
+            {isGeneratingReport ? "Generating report…" : "Generate email report"}
+          </button>
+          <button type="button" className="toolbar-action" onClick={openAddMemberDialog}>Add team member</button>
+          <button type="button" className="toolbar-action" onClick={openAddCustomerDialog}>Add customer</button>
         </div>
       </section>
       {importNotice && <p className="import-notice" role="status">{importNotice}</p>}
-
-      <section className="management-grid" aria-label="Manage roster and customers">
-        <button type="button" className="management-launch" onClick={openAddMemberDialog}>
-          <span className="eyebrow">ROSTER</span><strong>Add a team member</strong><span>Add a DSE and choose their timezone.</span>
-        </button>
-        <button type="button" className="management-launch" onClick={openAddCustomerDialog}>
-          <span className="eyebrow">PORTFOLIO</span><strong>Add a customer</strong><span>Set customer name and applicable programs.</span>
-        </button>
-      </section>
-
-      <section className="summary" aria-label="Quarter summary">
-        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("members")}><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong><span className="summary-hint">View team list</span></button>
-        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("customers")}><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong><span className="summary-hint">View customer list</span></button>
-        <div className="summary-item"><span className="eyebrow">ACTIVE QUARTER</span><strong>{quarter}</strong></div>
-      </section>
 
       <div className="section-heading">
         <div>
@@ -734,13 +828,6 @@ export default function App() {
                         title={customer.flagged ? "Clear red flag" : "Mark customer red"}
                         onClick={() => updateCustomer(customer.id, { flagged: !customer.flagged }, `${customer.name} ${customer.flagged ? "flag cleared" : "flagged red"}.`)}
                       ><img src="/flag.svg" alt="" /></button>
-                      <button
-                        type="button"
-                        className="icon-button customer-delete-button"
-                        aria-label={`Delete ${customer.name}`}
-                        title={`Delete ${customer.name}`}
-                        onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}
-                      ><img src="/trash.svg" alt="" /></button>
                     </div>
                     <div className="customer-identity">
                       <span className="customer-name">{customer.name}</span>
@@ -848,7 +935,7 @@ export default function App() {
               {customers.filter((customer) => customer.memberId === manualTicketMemberId).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
             </select></div>
             <label className="field-label" htmlFor="manual-ticket-numbers">Ticket number(s)</label>
-            <textarea id="manual-ticket-numbers" rows={3} required value={manualTicketNumbers} onChange={(event) => setManualTicketNumbers(event.target.value)} placeholder="INC-1042, INC-1043" />
+            <input id="manual-ticket-count" type="number" min="1" step="1" required value={manualTicketCount} onChange={(event) => setManualTicketCount(event.target.value)} placeholder="Enter value" />
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add tickets</button></div>
           </form>
         </div>
@@ -943,6 +1030,19 @@ export default function App() {
               : customers.map((customer) => <li key={customer.id}><span><b>{customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}{customer.flagged ? " · Flagged red" : ""}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
+          </section>
+        </div>
+      )}
+
+      {mapOpen && (
+        <div className="modal-backdrop">
+          <section className="action-modal map-modal" role="dialog" aria-modal="true" aria-labelledby="map-title">
+            <span className="eyebrow">GLOBAL COVERAGE</span>
+            <h2 id="map-title">Team and customer locations</h2>
+            <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot customer" /> Customers</span></div>
+            <div ref={mapContainerRef} className="team-map-canvas" aria-label="World map showing team and customer locations" />
+            <p className="field-hint">Customer pins use the assigned team member's timezone, or backup coverage timezone when set.</p>
+            <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setMapOpen(false)}>Close map</button></div>
           </section>
         </div>
       )}
