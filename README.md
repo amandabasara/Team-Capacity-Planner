@@ -5,13 +5,19 @@ A browser-based quarterly planner for tracking session hours, customer tickets, 
 ## What it does
 
 - View team capacity, assigned customers, and workload for the selected quarter.
+- See available team points in the banner and an estimated range of new customers the team could support. The estimate assumes 3–6 workload points per customer and is based on the existing 10-point capacity per member.
 - Import each person's quarterly session hours from CSV. The 0–100 scale is read-only and marks the 80-hour goal.
 - Import ticket rows from CSV. Each matched row adds one ticket to one customer; matching uses the `Account Name` column and requires an unambiguous 50% or better name match.
+- Add one or more ticket IDs manually for a selected member and customer; each unique ID counts as one ticket. Manual session hours add to the selected quarter and cap at 100.
 - Review each customer's total opened tickets on a 0–30+ scale and adjust customer temperature on a horizontal 1–10 scale, from cool blue to hot red.
 - See available capacity above each team member avatar; values below 25% are red and values at or above 25% are green.
-- Search and select a global timezone when adding a team member.
+- Search and select from a curated list of major business timezones when adding a team member.
 - Assign customer programs and alignment support designations with multi-select checklists.
 - Align customers permanently or provide temporary coverage for another team member. Backup Coverage also requires a timezone.
+- Click team-member or customer totals to open their directories. Customer flags toggle a red follow-up marker.
+- Add roster members and customers from modal forms; new members appear first in the board. Deletion requires entering `delete`; removing a member leaves their customers unassigned.
+- Generate an email-ready HTML report with a full-team screenshot, an individual image for every member, and written per-member updates. The email draft opens with the report summary; download the HTML report and attach it to the message.
+- Completed dashboard actions show a green confirmation toast.
 - Use separate ticket and session-hour CSV import buttons; session hours use a stop-clock icon.
 - Save changes in the current browser using local storage.
 
@@ -27,7 +33,7 @@ Available capacity appears above each member bubble. Red indicates less than 25%
 
 ![Available capacity thresholds and member bubbles](public/availability-thresholds.png)
 
-Roster setup includes a searchable global timezone list. The portfolio form includes the five selectable customer programs.
+The roster and portfolio launch buttons open modal forms. The member form has a searchable business-timezone list; the customer form has a checklist for the five selectable programs.
 
 ![Searchable team timezone and customer program options](public/team-timezone-programs.png)
 
@@ -38,6 +44,10 @@ Session hours are CSV-controlled from 0 to 100, with the 80-hour goal line calle
 Customer temperature keeps its cool-blue to hot-red colors on the wider horizontal scale. Ticket volume runs from 0 to 30+.
 
 ![Horizontal customer temperature and ticket scales](public/customer-scales.png)
+
+The dashboard header also includes manual-entry and report controls, alongside the estimated customer capacity.
+
+![Capacity forecast and manual dashboard actions](public/capacity-forecast.png)
 
 ## CSV import
 

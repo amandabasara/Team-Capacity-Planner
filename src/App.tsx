@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import { toPng } from "html-to-image";
 import "./App.css";
 
 type Member = {
@@ -24,6 +25,18 @@ type Customer = {
   programs?: string[];
   supportPrograms?: string[];
   backupCoverageTimezone?: string;
+  flagged?: boolean;
+};
+
+type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "report" | null;
+type ListDialog = "members" | "customers" | null;
+type DeleteRequest = { type: "member" | "customer"; id: string } | null;
+type ReportSnapshot = {
+  subject: string;
+  body: string;
+  html: string;
+  teamImage: string;
+  memberImages: { name: string; image: string }[];
 };
 
 const now = new Date();
@@ -45,11 +58,34 @@ const alignmentPrograms = [
 ];
 
 function getTimeZones() {
-  try {
-    return [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])].sort();
-  } catch {
-    return ["UTC", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "Europe/London", "Europe/Paris", "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland"];
-  }
+  return [
+    "UTC",
+    "Africa/Johannesburg",
+    "America/Anchorage",
+    "America/Los_Angeles",
+    "America/Denver",
+    "America/Chicago",
+    "America/New_York",
+    "America/Toronto",
+    "America/Sao_Paulo",
+    "Europe/London",
+    "Europe/Paris",
+    "Europe/Berlin",
+    "Europe/Helsinki",
+    "Europe/Istanbul",
+    "Asia/Dubai",
+    "Asia/Riyadh",
+    "Asia/Karachi",
+    "Asia/Kolkata",
+    "Asia/Singapore",
+    "Asia/Hong_Kong",
+    "Asia/Shanghai",
+    "Asia/Seoul",
+    "Asia/Tokyo",
+    "Australia/Perth",
+    "Australia/Sydney",
+    "Pacific/Auckland",
+  ];
 }
 
 const timeZones = getTimeZones();
@@ -171,6 +207,16 @@ function parseCsvLine(line: string) {
     .map((cell) => cell.trim().replace(/^"|"$/g, "").replace(/""/g, '"'));
 }
 
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character] ?? character);
+}
+
 type TimezonePickerProps = {
   id: string;
   value: string;
@@ -215,6 +261,17 @@ export default function App() {
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
+  const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
+  const [listDialog, setListDialog] = useState<ListDialog>(null);
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [manualTicketNumbers, setManualTicketNumbers] = useState("");
+  const [manualTicketMemberId, setManualTicketMemberId] = useState("");
+  const [manualTicketCustomerId, setManualTicketCustomerId] = useState("");
+  const [manualHoursCount, setManualHoursCount] = useState("");
+  const [manualHoursMemberId, setManualHoursMemberId] = useState("");
+  const [emailReport, setEmailReport] = useState<ReportSnapshot | null>(null);
+  const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
   const [alignmentType, setAlignmentType] = useState<AlignmentType>("permanent");
@@ -224,11 +281,21 @@ export default function App() {
 
   useEffect(() => localStorage.setItem("capacity-members", JSON.stringify(members)), [members]);
   useEffect(() => localStorage.setItem("capacity-customers", JSON.stringify(customers)), [customers]);
+  useEffect(() => {
+    if (!actionFeedback) return;
+    const timeout = window.setTimeout(() => setActionFeedback(""), 3200);
+    return () => window.clearTimeout(timeout);
+  }, [actionFeedback]);
 
-  function updateCustomer(id: string, updates: Partial<Customer>) {
+  function showFeedback(message: string) {
+    setActionFeedback(message);
+  }
+
+  function updateCustomer(id: string, updates: Partial<Customer>, message = "Dashboard updated.") {
     setCustomers((all) => all.map((customer) =>
       customer.id === id ? { ...customer, ...updates } : customer
     ));
+    showFeedback(message);
   }
 
   async function importTicketsCsv(file?: File) {
@@ -279,6 +346,7 @@ export default function App() {
       };
     }));
     setImportNotice(`${importedRows} ticket row${importedRows === 1 ? "" : "s"} imported${skippedRows ? `; ${skippedRows} skipped because no unique 50%+ customer match was found` : ""}.`);
+    if (importedRows) showFeedback(`${importedRows} ticket row${importedRows === 1 ? "" : "s"} imported.`);
   }
 
   async function importSessionHoursCsv(file?: File) {
@@ -333,6 +401,7 @@ export default function App() {
         : member;
     }));
     setImportNotice(`${importedRows} session-hour row${importedRows === 1 ? "" : "s"} imported${skippedRows ? `; ${skippedRows} skipped` : ""}.`);
+    if (importedRows) showFeedback(`${importedRows} session-hour row${importedRows === 1 ? "" : "s"} imported.`);
   }
 
   function confirmAlignment() {
@@ -344,8 +413,77 @@ export default function App() {
       coverageForMemberId: alignmentType === "temporary" ? coverageForMemberId : undefined,
       supportPrograms: selectedAlignmentPrograms,
       backupCoverageTimezone: selectedAlignmentPrograms.includes("Backup Coverage") ? backupCoverageTimezone : undefined,
-    });
+    }, "Customer alignment saved.");
     setPendingAlignment(null);
+  }
+
+  function openManualTicketDialog() {
+    const memberId = members[0]?.id ?? "";
+    setManualTicketMemberId(memberId);
+    setManualTicketCustomerId(customers.find((customer) => customer.memberId === memberId)?.id ?? "");
+    setManualTicketNumbers("");
+    setActiveDialog("manual-ticket");
+  }
+
+  function submitManualTicket() {
+    const ticketNumbers = [...new Set(manualTicketNumbers.split(/[\n,;]+/).map((ticket) => ticket.trim()).filter(Boolean))];
+    const count = ticketNumbers.length;
+    const customer = customers.find((item) => item.id === manualTicketCustomerId && item.memberId === manualTicketMemberId);
+    if (!customer || count < 1) return;
+    updateCustomer(customer.id, {
+      tickets: { ...customer.tickets, [quarter]: (customer.tickets[quarter] ?? 0) + count },
+    }, `${count} ticket${count === 1 ? "" : "s"} added to ${customer.name}.`);
+    setActiveDialog(null);
+  }
+
+  function openManualHoursDialog() {
+    setManualHoursMemberId(members[0]?.id ?? "");
+    setManualHoursCount("");
+    setActiveDialog("manual-hours");
+  }
+
+  function openAddMemberDialog() {
+    setNewMember("");
+    setNewMemberTimezone("");
+    setActiveDialog("add-member");
+  }
+
+  function openAddCustomerDialog() {
+    setNewCustomer("");
+    setNewCustomerPrograms([]);
+    setActiveDialog("add-customer");
+  }
+
+  function submitManualHours() {
+    const hours = Number(manualHoursCount);
+    const member = members.find((item) => item.id === manualHoursMemberId);
+    if (!member || !Number.isFinite(hours) || hours <= 0) return;
+    const total = clampScaleValue((member.quarterlyHours[quarter] ?? 0) + hours, 100);
+    setMembers((all) => all.map((item) => item.id === member.id
+      ? { ...item, quarterlyHours: { ...item.quarterlyHours, [quarter]: total } }
+      : item
+    ));
+    setActiveDialog(null);
+    showFeedback(`${member.name}'s session hours updated to ${total} for ${quarter}.`);
+  }
+
+  function confirmDelete() {
+    if (!deleteRequest || deleteConfirmation.trim().toLowerCase() !== "delete") return;
+    if (deleteRequest.type === "customer") {
+      const customer = customers.find((item) => item.id === deleteRequest.id);
+      setCustomers((all) => all.filter((item) => item.id !== deleteRequest.id));
+      showFeedback(`${customer?.name ?? "Customer"} deleted.`);
+    } else {
+      const member = members.find((item) => item.id === deleteRequest.id);
+      setMembers((all) => all.filter((item) => item.id !== deleteRequest.id));
+      setCustomers((all) => all.map((customer) => customer.memberId === deleteRequest.id
+        ? { ...customer, memberId: "" }
+        : customer
+      ));
+      showFeedback(`${member?.name ?? "Team member"} deleted. Their customers are now unassigned.`);
+    }
+    setDeleteRequest(null);
+    setDeleteConfirmation("");
   }
 
   const memberStats = members.map((member) => {
@@ -364,6 +502,78 @@ export default function App() {
     };
   });
 
+  const totalCapacityPoints = members.length * 10;
+  const availableCapacityPoints = memberStats.reduce((sum, stats) => sum + Math.max(0, 10 - stats.used), 0);
+  const availableCapacityPercent = totalCapacityPoints
+    ? Math.round((availableCapacityPoints / totalCapacityPoints) * 100)
+    : 0;
+  const estimatedCustomersMin = Math.floor(availableCapacityPoints / 6);
+  const estimatedCustomersMax = Math.floor(availableCapacityPoints / 3);
+
+  async function createEmailReport() {
+    const teamGrid = document.querySelector<HTMLElement>(".member-grid");
+    const memberCards = Array.from(document.querySelectorAll<HTMLElement>(".member-card"));
+    if (!teamGrid || memberCards.length !== memberStats.length) return;
+    try {
+      const options = {
+        backgroundColor: "#ffffff",
+        cacheBust: true,
+        pixelRatio: 1.5,
+        imagePlaceholder: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Crect width='48' height='48' fill='%23f3eff8'/%3E%3C/svg%3E",
+      };
+      const teamImage = await toPng(teamGrid, options);
+      const memberImages = await Promise.all(memberCards.map(async (card, index) => ({
+        name: memberStats[index].member.name,
+        image: await toPng(card, options),
+      })));
+      const memberUpdates = memberStats.map(({ member, assigned, used, available, sessionHours }) =>
+        `${member.name} (${member.timezone ?? "UTC"}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10)`).join(", ")}` : ""}.`
+      );
+      const body = [
+        `Team Capacity Report - ${quarter}`,
+        `Available capacity: ${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points (${availableCapacityPercent}%).`,
+        `Estimated additional customers: ${estimatedCustomersMin}-${estimatedCustomersMax} (assuming 3-6 points per customer).`,
+        "",
+        ...memberUpdates,
+        "",
+        "Download the generated HTML report and attach it to this email. It contains the consolidated team image and a separate image for each member tile.",
+      ].join("\n");
+      const memberSections = memberImages.map((item, index) => `
+        <section class="member">
+          <h2>${escapeHtml(item.name)}</h2>
+          <p>${escapeHtml(memberUpdates[index])}</p>
+          <img src="${item.image}" alt="${escapeHtml(item.name)} team capacity tile">
+        </section>`).join("");
+      const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(`Team Capacity Report - ${quarter}`)}</title>
+<style>body{margin:0;padding:32px;background:#f7f6f8;color:#17151b;font:15px/1.5 Arial,sans-serif}.report{max-width:1100px;margin:auto}.summary,.member{margin:18px 0;padding:20px;background:#fff;border:1px solid #e8e6eb}.summary img,.member img{display:block;width:100%;height:auto;margin-top:12px}.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.member{margin:0}.member h2{margin:0;font-size:18px}.member p{font-size:13px}</style></head>
+<body><main class="report"><h1>Team Capacity Report - ${escapeHtml(quarter)}</h1>
+<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>
+<div class="members">${memberSections}</div></main></body></html>`;
+      setEmailReport({ subject: `Team Capacity Report - ${quarter}`, body, html, teamImage, memberImages });
+      setActiveDialog("report");
+      showFeedback("Email report generated with team and member images.");
+    } catch {
+      showFeedback("Could not capture the dashboard images. Please retry after images finish loading.");
+    }
+  }
+
+  function downloadEmailReport() {
+    if (!emailReport) return;
+    const url = URL.createObjectURL(new Blob([emailReport.html], { type: "text/html" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `team-capacity-${quarter}-report.html`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showFeedback("Email-ready HTML report downloaded.");
+  }
+
+  function openEmailDraft() {
+    if (!emailReport) return;
+    window.location.href = `mailto:?subject=${encodeURIComponent(emailReport.subject)}&body=${encodeURIComponent(emailReport.body)}`;
+  }
+
   return (
     <main className="app">
       <header className="app-header">
@@ -373,11 +583,18 @@ export default function App() {
           <h1>Team capacity</h1>
           <p>Quarterly workload, ownership, and customer temperature.</p>
         </div>
+        <section className="capacity-insight" aria-label="Team capacity forecast">
+          <div className="capacity-insight-heading"><span>AVAILABLE TEAM CAPACITY</span><strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong></div>
+          <div className="capacity-insight-track" role="meter" aria-label="Available team capacity" aria-valuemin={0} aria-valuemax={Math.max(totalCapacityPoints, 1)} aria-valuenow={availableCapacityPoints}>
+            <span style={{ width: `${availableCapacityPercent}%` }} />
+          </div>
+          <p>Estimated room for <b>{estimatedCustomersMin}–{estimatedCustomersMax} customers</b><span>at 3–6 pts each</span></p>
+        </section>
         <div className="quarter-control">
           <label htmlFor="planning-quarter">Planning quarter</label>
           <p>Choose the period shown across the planner.</p>
           <div className="select-shell">
-            <select id="planning-quarter" value={quarter} onChange={(event) => setQuarter(event.target.value)}>
+            <select id="planning-quarter" value={quarter} onChange={(event) => { setQuarter(event.target.value); showFeedback(`Dashboard updated to ${event.target.value}.`); }}>
               {quarters.map((item) => <option key={item}>{item}</option>)}
             </select>
           </div>
@@ -406,69 +623,25 @@ export default function App() {
               void importSessionHoursCsv(file);
             }} />
           </label>
+          <button type="button" className="toolbar-action" onClick={openManualTicketDialog}>+ Manual tickets</button>
+          <button type="button" className="toolbar-action" onClick={openManualHoursDialog}>+ Manual hours</button>
+          <button type="button" className="toolbar-action report-action" onClick={() => void createEmailReport()}>Generate email report</button>
         </div>
       </section>
       {importNotice && <p className="import-notice" role="status">{importNotice}</p>}
 
       <section className="management-grid" aria-label="Manage roster and customers">
-        <form className="management-panel" onSubmit={(event) => {
-          event.preventDefault();
-          if (!newMember.trim() || !timeZones.includes(newMemberTimezone)) return;
-          setMembers((all) => [...all, {
-            id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", timezone: newMemberTimezone,
-            quarterlyHours: { [quarter]: 0 },
-          }]);
-          setNewMember("");
-          setNewMemberTimezone("");
-        }}>
-          <span className="eyebrow">ROSTER</span>
-          <h2>Add team member</h2>
-          <p>Add a designated support engineer and their timezone.</p>
-          <div className="add-row">
-            <input aria-label="New team member name" value={newMember} onChange={(event) => setNewMember(event.target.value)} placeholder="Name" />
-          </div>
-          <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
-          <button type="submit">Add member</button>
-        </form>
-
-        <form className="management-panel" onSubmit={(event) => {
-          event.preventDefault();
-          if (!newCustomer.trim()) return;
-          setCustomers((all) => [...all, {
-            id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
-            memberId: members[0]?.id ?? "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
-          }]);
-          setNewCustomer("");
-          setNewCustomerPrograms([]);
-        }}>
-          <span className="eyebrow">PORTFOLIO</span>
-          <h2>Add customer</h2>
-          <p>New accounts start with a neutral temperature score.</p>
-          <div className="add-row">
-            <input aria-label="New customer name" value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} placeholder="Customer name" />
-            <button type="submit">Add customer</button>
-          </div>
-          <fieldset className="program-options">
-            <legend>Customer programs <span>Check all that apply</span></legend>
-            {supportPrograms.map((program) => (
-              <label key={program}>
-                <input
-                  type="checkbox"
-                  checked={newCustomerPrograms.includes(program)}
-                  onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked
-                    ? [...selected, program]
-                    : selected.filter((item) => item !== program))}
-                />
-                {program}
-              </label>
-            ))}
-          </fieldset>
-        </form>
+        <button type="button" className="management-launch" onClick={openAddMemberDialog}>
+          <span className="eyebrow">ROSTER</span><strong>Add a team member</strong><span>Add a DSE and choose their timezone.</span>
+        </button>
+        <button type="button" className="management-launch" onClick={openAddCustomerDialog}>
+          <span className="eyebrow">PORTFOLIO</span><strong>Add a customer</strong><span>Set customer name and applicable programs.</span>
+        </button>
       </section>
 
       <section className="summary" aria-label="Quarter summary">
-        <div className="summary-item"><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong></div>
-        <div className="summary-item"><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong></div>
+        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("members")}><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong><span className="summary-hint">View team list</span></button>
+        <button type="button" className="summary-item summary-button" onClick={() => setListDialog("customers")}><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong><span className="summary-hint">View customer list</span></button>
         <div className="summary-item"><span className="eyebrow">ACTIVE QUARTER</span><strong>{quarter}</strong></div>
       </section>
 
@@ -498,6 +671,13 @@ export default function App() {
                 <span className="member-timezone">{member.timezone ?? "UTC"}</span>
               </div>
               <span className="customer-count">{assigned.length.toString().padStart(2, "0")}</span>
+              <button
+                type="button"
+                className="icon-button delete-icon-button"
+                aria-label={`Delete ${member.name}`}
+                title={`Delete ${member.name}`}
+                onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}
+              ><img src="/trash.svg" alt="" /></button>
             </div>
 
             <div className="capacity-summary">
@@ -527,7 +707,9 @@ export default function App() {
                   disabled
                   title="Session hours are set by the quarterly CSV import."
                 />
-                <span className="goal-marker" aria-hidden="true" />
+                <span className="goal-marker" tabIndex={0} aria-label="80-hour Key Performance Indicator goal" title="Key Performance Indicator: target 80 session hours per quarter.">
+                  <span className="goal-tooltip">Key Performance Indicator: target 80 session hours per quarter.</span>
+                </span>
               </div>
               <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
             </div>
@@ -539,16 +721,33 @@ export default function App() {
               return (
                 <div className="customer" key={customer.id}>
                   <div className="customer-top">
-                    <div className="customer-avatar" title={customer.name}>
-                      {customer.image && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
-                      <span>{initials(customer.name)}</span>
+                    <div className="customer-media">
+                      <div className="customer-avatar" title={customer.name}>
+                        {customer.image && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                        <span>{initials(customer.name)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`flag-button ${customer.flagged ? "flag-button-active" : ""}`}
+                        aria-label={`${customer.flagged ? "Unflag" : "Flag"} ${customer.name} red`}
+                        aria-pressed={Boolean(customer.flagged)}
+                        title={customer.flagged ? "Clear red flag" : "Mark customer red"}
+                        onClick={() => updateCustomer(customer.id, { flagged: !customer.flagged }, `${customer.name} ${customer.flagged ? "flag cleared" : "flagged red"}.`)}
+                      ><img src="/flag.svg" alt="" /></button>
+                      <button
+                        type="button"
+                        className="icon-button customer-delete-button"
+                        aria-label={`Delete ${customer.name}`}
+                        title={`Delete ${customer.name}`}
+                        onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}
+                      ><img src="/trash.svg" alt="" /></button>
                     </div>
                     <div className="customer-identity">
                       <span className="customer-name">{customer.name}</span>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
-                          : "Customer account"}
+                          : "Active Engagement"}
                       </span>
                           {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
                           {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
@@ -628,6 +827,139 @@ export default function App() {
         ))}
       </section>
 
+      {activeDialog === "manual-ticket" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="manual-ticket-title" onSubmit={(event) => { event.preventDefault(); submitManualTicket(); }}>
+            <span className="eyebrow">MANUAL ENTRY</span>
+            <h2 id="manual-ticket-title">Add ticket count</h2>
+            <p className="modal-description">Enter one or more ticket IDs. Each unique ID adds one ticket to the selected customer's {quarter} total.</p>
+            <label className="field-label" htmlFor="manual-ticket-member">Team member</label>
+            <div className="select-shell"><select id="manual-ticket-member" required value={manualTicketMemberId} onChange={(event) => {
+              const memberId = event.target.value;
+              setManualTicketMemberId(memberId);
+              setManualTicketCustomerId(customers.find((customer) => customer.memberId === memberId)?.id ?? "");
+            }}>
+              <option value="">Choose a team member…</option>
+              {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select></div>
+            <label className="field-label" htmlFor="manual-ticket-customer">Customer</label>
+            <div className="select-shell"><select id="manual-ticket-customer" required value={manualTicketCustomerId} onChange={(event) => setManualTicketCustomerId(event.target.value)}>
+              <option value="">Choose an assigned customer…</option>
+              {customers.filter((customer) => customer.memberId === manualTicketMemberId).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+            </select></div>
+            <label className="field-label" htmlFor="manual-ticket-numbers">Ticket number(s)</label>
+            <textarea id="manual-ticket-numbers" rows={3} required value={manualTicketNumbers} onChange={(event) => setManualTicketNumbers(event.target.value)} placeholder="INC-1042, INC-1043" />
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add tickets</button></div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "manual-hours" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="manual-hours-title" onSubmit={(event) => { event.preventDefault(); submitManualHours(); }}>
+            <span className="eyebrow">MANUAL ENTRY</span>
+            <h2 id="manual-hours-title">Add session hours</h2>
+            <p className="modal-description">Hours are added to the selected member's current quarter total, up to 100 hours.</p>
+            <label className="field-label" htmlFor="manual-hours-member">Team member</label>
+            <div className="select-shell"><select id="manual-hours-member" required value={manualHoursMemberId} onChange={(event) => setManualHoursMemberId(event.target.value)}>
+              <option value="">Choose a team member…</option>
+              {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select></div>
+            <label className="field-label" htmlFor="manual-hours-count">Hours to add</label>
+            <input id="manual-hours-count" type="number" min="1" step="1" required value={manualHoursCount} onChange={(event) => setManualHoursCount(event.target.value)} />
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add hours</button></div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "add-member" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-member-title" onSubmit={(event) => {
+            event.preventDefault();
+            if (!newMember.trim() || !timeZones.includes(newMemberTimezone)) return;
+            setMembers((all) => [{
+              id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", timezone: newMemberTimezone,
+              quarterlyHours: { [quarter]: 0 },
+            }, ...all]);
+            setActiveDialog(null);
+            showFeedback(`${newMember.trim()} added to the roster.`);
+          }}>
+            <span className="eyebrow">ROSTER</span>
+            <h2 id="add-member-title">Add team member</h2>
+            <p className="modal-description">New members appear at the top of the team board.</p>
+            <label className="field-label" htmlFor="new-member-name">Name</label>
+            <input id="new-member-name" required value={newMember} onChange={(event) => setNewMember(event.target.value)} />
+            <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add member</button></div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "add-customer" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-customer-title" onSubmit={(event) => {
+            event.preventDefault();
+            if (!newCustomer.trim()) return;
+            setCustomers((all) => [...all, {
+              id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
+              memberId: members[0]?.id ?? "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
+            }]);
+            setActiveDialog(null);
+            showFeedback(`${newCustomer.trim()} added to the portfolio.`);
+          }}>
+            <span className="eyebrow">PORTFOLIO</span>
+            <h2 id="add-customer-title">Add customer</h2>
+            <label className="field-label" htmlFor="new-customer-name">Customer name</label>
+            <input id="new-customer-name" required value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} />
+            <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
+              {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
+            </fieldset>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add customer</button></div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "report" && emailReport && (
+        <div className="modal-backdrop">
+          <section className="action-modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
+            <span className="eyebrow">EMAIL REPORT</span>
+            <h2 id="report-title">{emailReport.subject}</h2>
+            <p className="modal-description">The downloadable report contains a consolidated team screenshot and a separate image and written update for every member.</p>
+            <pre className="report-body-preview">{emailReport.body}</pre>
+            <img className="report-team-image" src={emailReport.teamImage} alt="Consolidated team capacity dashboard" />
+            <div className="report-member-previews">{emailReport.memberImages.map((item) => <figure key={item.name}><img src={item.image} alt={`${item.name} dashboard tile`} /><figcaption>{item.name}</figcaption></figure>)}</div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Open email draft</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button></div>
+          </section>
+        </div>
+      )}
+
+      {listDialog && (
+        <div className="modal-backdrop">
+          <section className="action-modal list-modal" role="dialog" aria-modal="true" aria-labelledby="list-title">
+            <span className="eyebrow">DASHBOARD DIRECTORY</span>
+            <h2 id="list-title">{listDialog === "members" ? "Team members" : "Customers"} <small>({listDialog === "members" ? members.length : customers.length})</small></h2>
+            <ul>{listDialog === "members"
+              ? members.map((member) => <li key={member.id}><span><b>{member.name}</b><small>{member.role} · {member.timezone ?? "UTC"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+              : customers.map((customer) => <li key={customer.id}><span><b>{customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}{customer.flagged ? " · Flagged red" : ""}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+            }</ul>
+            <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
+          </section>
+        </div>
+      )}
+
+      {deleteRequest && (
+        <div className="modal-backdrop">
+          <form className="action-modal delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title" onSubmit={(event) => { event.preventDefault(); confirmDelete(); }}>
+            <span className="eyebrow">PROTECTED ACTION</span>
+            <h2 id="delete-title">Delete {deleteRequest.type}?</h2>
+            <p className="modal-description">{deleteRequest.type === "member" ? "Their customer assignments will be left unassigned." : "This customer and its stored ticket history will be removed."} Type <b>delete</b> to confirm.</p>
+            <label className="field-label" htmlFor="delete-confirmation">Confirmation word</label>
+            <input id="delete-confirmation" autoComplete="off" value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} />
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setDeleteRequest(null)}>Cancel</button><button type="submit" className="danger-button" disabled={deleteConfirmation.trim().toLowerCase() !== "delete"}>Delete permanently</button></div>
+          </form>
+        </div>
+      )}
+
       {pendingAlignment && (
         <div className="modal-backdrop">
           <section className="alignment-modal" role="dialog" aria-modal="true" aria-labelledby="alignment-title">
@@ -688,6 +1020,7 @@ export default function App() {
           </section>
         </div>
       )}
+      {actionFeedback && <div className="action-feedback" role="status" aria-live="polite"><img src="/green-check.svg" alt="" />{actionFeedback}</div>}
       <footer className="app-footer"><span>TEAM CAPACITY PLANNER</span><span>Changes are saved in this browser.</span></footer>
     </main>
   );
