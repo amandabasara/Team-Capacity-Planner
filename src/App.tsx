@@ -31,15 +31,26 @@ type Customer = {
   flagged?: boolean;
 };
 
-type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "report" | null;
+type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
 type DeleteRequest = { type: "member" | "customer"; id: string } | null;
+type ReportScope = "team" | "single" | "several";
+type IndividualReport = {
+  name: string;
+  subject: string;
+  body: string;
+  html: string;
+  emailHtml: string;
+  image: string;
+};
 type ReportSnapshot = {
   subject: string;
   body: string;
   html: string;
+  emailHtml: string;
   teamImage: string;
   memberImages: { name: string; image: string }[];
+  individualReports: IndividualReport[];
 };
 
 const now = new Date();
@@ -222,8 +233,13 @@ function loadCustomers() {
   return [...migrated, ...initialCustomers.filter((customer) => !existingIds.has(customer.id))];
 }
 
-function defaultCustomerImage(name: string) {
-  return initialCustomers.find((customer) => customer.name.toLowerCase() === name.toLowerCase())?.image ?? "";
+function readImageAsDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read the selected image."));
+    reader.readAsDataURL(file);
+  });
 }
 
 function ticketPoints(tickets: number) {
@@ -231,6 +247,30 @@ function ticketPoints(tickets: number) {
   if (tickets < 20) return 2;
   if (tickets <= 30) return 3;
   return 4;
+}
+
+function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string) {
+  const sessionHourPoint = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0;
+  return customers
+    .filter((customer) => customer.memberId === member.id)
+    .reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0) + customer.temperature, sessionHourPoint);
+}
+
+function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string) {
+  const grouped = new Map<string, { members: number; availablePoints: number; totalPoints: number }>();
+  for (const member of members) {
+    const timezone = member.timezone ?? "UTC";
+    const group = grouped.get(timezone) ?? { members: 0, availablePoints: 0, totalPoints: 0 };
+    group.members++;
+    group.totalPoints += 10;
+    group.availablePoints += Math.max(0, 10 - memberWorkloadPoints(member, customers, quarter));
+    grouped.set(timezone, group);
+  }
+  return [...grouped].map(([timezone, capacity]) => ({
+    timezone,
+    ...capacity,
+    percentage: capacity.totalPoints ? Math.round((capacity.availablePoints / capacity.totalPoints) * 100) : 0,
+  }));
 }
 
 function initials(name: string) {
@@ -296,6 +336,7 @@ export default function App() {
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
+  const [newCustomerImage, setNewCustomerImage] = useState("");
   const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
   const [listDialog, setListDialog] = useState<ListDialog>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest>(null);
@@ -307,6 +348,8 @@ export default function App() {
   const [manualHoursMemberId, setManualHoursMemberId] = useState("");
   const [emailReport, setEmailReport] = useState<ReportSnapshot | null>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [reportScope, setReportScope] = useState<ReportScope>("team");
+  const [reportMemberIds, setReportMemberIds] = useState<string[]>([]);
   const [mapOpen, setMapOpen] = useState(false);
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
@@ -341,7 +384,7 @@ export default function App() {
       const occurrence = locations.get(locationKey) ?? 0;
       locations.set(locationKey, occurrence + 1);
       const angle = occurrence * 2.4;
-      const radius = occurrence ? 0.8 + Math.sqrt(occurrence) * 0.55 : 0;
+      const radius = occurrence ? 5 + Math.sqrt(occurrence) * 4 : 0;
       const lat = base[0] + Math.sin(angle) * radius;
       const lng = base[1] + Math.cos(angle) * radius;
       const icon = L.divIcon({
@@ -358,13 +401,27 @@ export default function App() {
       popup.append(name, detail);
       L.marker([lat, lng], { icon, title: `${marker.name} · ${marker.kind}` }).addTo(map).bindPopup(popup);
     }
+    for (const capacity of timezoneCapacitySummary(members, customers, quarter)) {
+      L.circleMarker(coordinatesForTimezone(capacity.timezone), {
+        radius: 5,
+        color: capacity.percentage < 25 ? "#c6921d" : "#27835c",
+        fillColor: capacity.percentage < 25 ? "#f2c65d" : "#59b987",
+        fillOpacity: 0.9,
+        weight: 2,
+      }).addTo(map).bindTooltip(`${capacity.timezone}: ${capacity.availablePoints.toFixed(1)} pts available (${capacity.percentage}%)`, {
+        sticky: true,
+        direction: "right",
+        offset: [8, -8],
+        className: "timezone-capacity-tooltip",
+      }).bindPopup(`${capacity.timezone}: ${capacity.availablePoints.toFixed(1)} pts available (${capacity.percentage}%) · ${capacity.members} team member${capacity.members === 1 ? "" : "s"}`);
+    }
     map.fitWorld({ padding: [8, 8] });
     const resizeTimer = window.setTimeout(() => map.invalidateSize(), 100);
     return () => {
       window.clearTimeout(resizeTimer);
       map.remove();
     };
-  }, [mapOpen, members, customers]);
+  }, [mapOpen, members, customers, quarter]);
   useEffect(() => {
     if (!actionFeedback) return;
     const timeout = window.setTimeout(() => setActionFeedback(""), 3200);
@@ -534,7 +591,31 @@ export default function App() {
   function openAddCustomerDialog() {
     setNewCustomer("");
     setNewCustomerPrograms([]);
+    setNewCustomerImage("");
     setActiveDialog("add-customer");
+  }
+
+  function openReportScopeDialog() {
+    setReportScope("team");
+    setReportMemberIds([]);
+    setActiveDialog("report-options");
+  }
+
+  async function uploadCustomerImage(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showFeedback("Choose an image file to upload.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showFeedback("Customer images must be smaller than 2 MB.");
+      return;
+    }
+    try {
+      setNewCustomerImage(await readImageAsDataUrl(file));
+    } catch {
+      showFeedback("Could not read the selected customer image.");
+    }
   }
 
   function submitManualHours() {
@@ -571,10 +652,7 @@ export default function App() {
 
   const memberStats = members.map((member) => {
     const assigned = customers.filter((customer) => customer.memberId === member.id);
-    const used = assigned.reduce(
-      (sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0) + customer.temperature,
-      clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0,
-    );
+    const used = memberWorkloadPoints(member, customers, quarter);
     return {
       member,
       assigned,
@@ -595,8 +673,17 @@ export default function App() {
 
   async function createEmailReport() {
     const teamGrid = document.querySelector<HTMLElement>(".member-grid");
-    const memberCards = Array.from(document.querySelectorAll<HTMLElement>(".member-card"));
-    if (!teamGrid || memberCards.length !== memberStats.length) return;
+    const allMemberCards = Array.from(document.querySelectorAll<HTMLElement>(".member-card"));
+    const targetStats = reportScope === "team"
+      ? memberStats
+      : memberStats.filter(({ member }) => reportMemberIds.includes(member.id));
+    if (!teamGrid || !targetStats.length) {
+      showFeedback("Select at least one team member for the report.");
+      return;
+    }
+    const targetIds = new Set(targetStats.map(({ member }) => member.id));
+    const memberCards = allMemberCards.filter((card) => targetIds.has(card.dataset.memberId ?? ""));
+    if (memberCards.length !== targetStats.length) return;
     setIsGeneratingReport(true);
     try {
       const options = {
@@ -605,25 +692,45 @@ export default function App() {
         pixelRatio: 1.5,
         imagePlaceholder: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Crect width='48' height='48' fill='%23f3eff8'/%3E%3C/svg%3E",
       };
-      const teamImage = await toPng(teamGrid, options);
+      const teamImage = reportScope === "team" ? await toPng(teamGrid, options) : "";
       const memberImages = await Promise.all(memberCards.map(async (card, index) => ({
-        name: memberStats[index].member.name,
+        name: targetStats[index].member.name,
         image: await toPng(card, options),
       })));
-      const memberUpdates = memberStats.map(({ member, assigned, used, available, sessionHours }) =>
+      const reportMembers = targetStats.map(({ member }) => member);
+      const reportCustomers = reportScope === "team"
+        ? customers
+        : customers.filter((customer) => targetIds.has(customer.memberId));
+      const reportAvailablePoints = targetStats.reduce((sum, stats) => sum + Math.max(0, 10 - stats.used), 0);
+      const reportTotalPoints = targetStats.length * 10;
+      const reportCapacityPercent = reportTotalPoints ? Math.round((reportAvailablePoints / reportTotalPoints) * 100) : 0;
+      const reportEstimatedMin = Math.floor(reportAvailablePoints / 6);
+      const reportEstimatedMax = Math.floor(reportAvailablePoints / 3);
+      const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
         `${member.name} (${member.timezone ?? "UTC"}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
-      const flaggedCustomers = customers.filter((customer) => customer.flagged).map((customer) => customer.name);
+      const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
+      const timezoneRowsSummary = timezoneCapacitySummary(reportMembers, reportCustomers, quarter);
+      const timezoneNotes = timezoneRowsSummary.map((item) =>
+        `${item.timezone}: ${item.availablePoints.toFixed(1)} of ${item.totalPoints} points available (${item.percentage}%, ${item.members} team member${item.members === 1 ? "" : "s"}).`
+      );
+      const reportTitle = reportScope === "team"
+        ? `Team Capacity Report - ${quarter}`
+        : reportScope === "single"
+          ? `${targetStats[0].member.name} Capacity Report - ${quarter}`
+          : `Selected Team Member Reports - ${quarter}`;
       const body = [
-        `Team Capacity Report - ${quarter}`,
-        `Available capacity: ${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points (${availableCapacityPercent}%).`,
-        `Estimated additional customers: ${estimatedCustomersMin}-${estimatedCustomersMax} (assuming 3-6 points per customer).`,
+        reportTitle,
+        `Available capacity: ${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} points (${reportCapacityPercent}%).`,
+        `Estimated additional customers: ${reportEstimatedMin}-${reportEstimatedMax} (assuming 3-6 points per customer).`,
+        "Capacity by timezone:",
+        ...timezoneNotes,
         flaggedNote,
         "",
         ...memberUpdates,
         "",
-        "Download the generated HTML report and attach it to this email. It contains the consolidated team image and a separate image for each member tile.",
+        "Download the generated HTML report and attach it to this email. It contains the selected member tile images and, for team reports, the consolidated capacity image.",
       ].join("\n");
       const memberSections = memberImages.map((item, index) => `
         <section class="member">
@@ -631,13 +738,26 @@ export default function App() {
           <p>${escapeHtml(memberUpdates[index])}</p>
           <img src="${item.image}" alt="${escapeHtml(item.name)} team capacity tile">
         </section>`).join("");
+          const timezoneRows = timezoneRowsSummary.map((item) => `<tr><td>${escapeHtml(item.timezone)}</td><td>${item.availablePoints.toFixed(1)} / ${item.totalPoints} pts</td><td>${item.percentage}%</td><td>${item.members}</td></tr>`).join("");
+          const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
+          const individualReports = targetStats.map((stats, index) => {
+            const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter)[0];
+            const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
+            const memberFlagged = memberCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
+            const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
+            const subject = `${stats.member.name} Capacity Report - ${quarter}`;
+            const update = memberUpdates[index];
+            const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
+            const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:24px;background:#f7f6f8;font:14px/1.6 Arial,sans-serif">${memberEmailHtml}<img src="${memberImages[index].image}" alt="${escapeHtml(stats.member.name)} capacity tile" style="display:block;width:100%;max-width:720px;height:auto;margin:20px auto"></body></html>`;
+            return { name: stats.member.name, subject, body: `${subject}\n\n${update}\n${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).\n${memberFlaggedNote}\n\nDownload the HTML report and attach it to the email.`, html, emailHtml: memberEmailHtml, image: memberImages[index].image };
+          });
       const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(`Team Capacity Report - ${quarter}`)}</title>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(reportTitle)}</title>
 <style>body{margin:0;padding:32px;background:#f7f6f8;color:#17151b;font:15px/1.5 Arial,sans-serif}.report{max-width:1100px;margin:auto}.summary,.member{margin:18px 0;padding:20px;background:#fff;border:1px solid #e8e6eb}.summary img,.member img{display:block;width:100%;height:auto;margin-top:12px}.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.member{margin:0}.member h2{margin:0;font-size:18px}.member p{font-size:13px}</style></head>
-<body><main class="report"><h1>Team Capacity Report - ${escapeHtml(quarter)}</h1>
-<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>
+        <body><main class="report"><h1>${escapeHtml(reportTitle)}</h1>
+        ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
 <div class="members">${memberSections}</div></main></body></html>`;
-      setEmailReport({ subject: `Team Capacity Report - ${quarter}`, body, html, teamImage, memberImages });
+          setEmailReport({ subject: reportTitle, body, html, emailHtml, teamImage, memberImages, individualReports });
       setActiveDialog("report");
       showFeedback("Email report generated with team and member images.");
     } catch {
@@ -658,9 +778,23 @@ export default function App() {
     showFeedback("Email-ready HTML report downloaded.");
   }
 
+  function downloadIndividualReport(report: IndividualReport) {
+    const url = URL.createObjectURL(new Blob([report.html], { type: "text/html" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `team-capacity-${report.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${quarter}.html`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showFeedback(`${report.name}'s report downloaded.`);
+  }
+
   function openEmailDraft() {
     if (!emailReport) return;
     window.location.href = `mailto:?subject=${encodeURIComponent(emailReport.subject)}&body=${encodeURIComponent(emailReport.body)}`;
+  }
+
+  function openIndividualEmailDraft(report: IndividualReport) {
+    window.location.href = `mailto:?subject=${encodeURIComponent(report.subject)}&body=${encodeURIComponent(report.body)}`;
   }
 
   return (
@@ -680,7 +814,7 @@ export default function App() {
                 <img src="/map-pin.svg" alt="" />
               </button>
               <strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong>
-              <span className="capacity-percent">{availableCapacityPercent}% available</span>
+              <span className={`capacity-percent ${availableCapacityPercent < 25 ? "capacity-percent-caution" : "capacity-percent-good"}`}>{availableCapacityPercent}% available</span>
             </div>
           </div>
           <div className="capacity-insight-track" role="meter" aria-label="Available team capacity" aria-valuemin={0} aria-valuemax={Math.max(totalCapacityPoints, 1)} aria-valuenow={availableCapacityPoints}>
@@ -729,7 +863,7 @@ export default function App() {
           </label>
           <button type="button" className="toolbar-action" onClick={openManualTicketDialog}>+ Manual tickets</button>
           <button type="button" className="toolbar-action" onClick={openManualHoursDialog}>+ Manual hours</button>
-          <button type="button" className="toolbar-action report-action" disabled={isGeneratingReport} onClick={() => void createEmailReport()}>
+          <button type="button" className="toolbar-action report-action" disabled={isGeneratingReport} onClick={openReportScopeDialog}>
             {isGeneratingReport && <span className="report-spinner" aria-hidden="true" />}
             {isGeneratingReport ? "Generating report…" : "Generate email report"}
           </button>
@@ -748,7 +882,7 @@ export default function App() {
       </div>
       <section className="member-grid" aria-label="Team capacity by member">
         {memberStats.map(({ member, assigned, used, available, fill, sessionHours }) => (
-          <article className="member-card" key={member.id}>
+          <article className="member-card" key={member.id} data-member-id={member.id}>
             <div className="member-heading">
               <div className="member-profile">
                 <span className={`available-percent ${available < 25 ? "available-percent-low" : "available-percent-good"}`}>{available}% available</span>
@@ -787,20 +921,17 @@ export default function App() {
                 <output htmlFor={`hours-${member.id}`}>{sessionHours} hrs</output>
               </div>
               <p className="field-hint">Quarterly session-hour plan.</p>
-              <div className="range-control hours-range">
-                <input
-                  id={`hours-${member.id}`}
-                  className="measurement-slider"
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={sessionHours}
-                  style={{ "--range-progress": `${sessionHours}%` } as CSSProperties}
-                  aria-label={`${member.name} session hours this quarter`}
-                  aria-valuetext={`${sessionHours} hours; 80-hour goal`}
-                  disabled
-                  title="Session hours are set by the quarterly CSV import."
-                />
+              <div
+                className="range-control hours-range"
+                role="meter"
+                aria-label={`${member.name} session hours this quarter`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={sessionHours}
+                aria-valuetext={`${sessionHours} hours; 80-hour goal`}
+                title="Session hours are set by the quarterly CSV import."
+              >
+                <span className="hours-progress" style={{ width: `${sessionHours}%` }} />
                 <span className="goal-marker" tabIndex={0} aria-label="80-hour Key Performance Indicator goal" title="Key Performance Indicator: target 80 session hours per quarter.">
                   <span className="goal-tooltip">Key Performance Indicator: target 80 session hours per quarter.</span>
                 </span>
@@ -934,7 +1065,7 @@ export default function App() {
               <option value="">Choose an assigned customer…</option>
               {customers.filter((customer) => customer.memberId === manualTicketMemberId).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
             </select></div>
-            <label className="field-label" htmlFor="manual-ticket-numbers">Ticket number(s)</label>
+            <label className="field-label" htmlFor="manual-ticket-count">Ticket count</label>
             <input id="manual-ticket-count" type="number" min="1" step="1" required value={manualTicketCount} onChange={(event) => setManualTicketCount(event.target.value)} placeholder="Enter value" />
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add tickets</button></div>
           </form>
@@ -988,16 +1119,26 @@ export default function App() {
             event.preventDefault();
             if (!newCustomer.trim()) return;
             setCustomers((all) => [...all, {
-              id: `c${Date.now()}`, name: newCustomer.trim(), image: defaultCustomerImage(newCustomer.trim()),
+              id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
               memberId: members[0]?.id ?? "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
             }]);
             setActiveDialog(null);
+            setNewCustomerImage("");
             showFeedback(`${newCustomer.trim()} added to the portfolio.`);
           }}>
             <span className="eyebrow">PORTFOLIO</span>
             <h2 id="add-customer-title">Add customer</h2>
             <label className="field-label" htmlFor="new-customer-name">Customer name</label>
             <input id="new-customer-name" required value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} />
+            <label className="customer-image-upload">
+              <span>{newCustomerImage ? "Change customer image" : "Upload customer image"}</span>
+              <input type="file" accept="image/*" aria-label="Upload customer image" onChange={(event) => { void uploadCustomerImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+            </label>
+            <div className="customer-image-preview">
+              {newCustomerImage
+                ? <img src={newCustomerImage} alt="Customer preview" />
+                : <span>{initials(newCustomer.trim() || "Customer")}</span>}
+            </div>
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
@@ -1006,15 +1147,58 @@ export default function App() {
         </div>
       )}
 
+      {activeDialog === "report-options" && (
+        <div className="modal-backdrop">
+          <section className="action-modal report-options-modal" role="dialog" aria-modal="true" aria-labelledby="report-options-title">
+            <span className="eyebrow">EMAIL REPORT</span>
+            <h2 id="report-options-title">Choose report scope</h2>
+            <p className="modal-description">Select the coverage for this report before generating its written updates and screenshots.</p>
+            <fieldset className="report-scope-options">
+              <legend>Report scope</legend>
+              <label><input type="radio" name="report-scope" checked={reportScope === "team"} onChange={() => { setReportScope("team"); setReportMemberIds([]); }} /> Entire team</label>
+              <label><input type="radio" name="report-scope" checked={reportScope === "single"} onChange={() => { setReportScope("single"); setReportMemberIds(members[0] ? [members[0].id] : []); }} /> Single team member</label>
+              <label><input type="radio" name="report-scope" checked={reportScope === "several"} onChange={() => { setReportScope("several"); setReportMemberIds([]); }} /> Several separate member reports</label>
+            </fieldset>
+            {reportScope === "single" && (
+              <div className="report-member-selector">
+                <label className="field-label" htmlFor="report-single-member">Team member</label>
+                <div className="select-shell"><select id="report-single-member" value={reportMemberIds[0] ?? ""} onChange={(event) => setReportMemberIds(event.target.value ? [event.target.value] : [])}>
+                  <option value="">Choose a team member…</option>
+                  {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+                </select></div>
+              </div>
+            )}
+            {reportScope === "several" && (
+              <fieldset className="report-member-checklist">
+                <legend>Select team members</legend>
+                {members.map((member) => <label key={member.id}><input type="checkbox" checked={reportMemberIds.includes(member.id)} onChange={(event) => setReportMemberIds((selected) => event.target.checked ? [...selected, member.id] : selected.filter((id) => id !== member.id))} />{member.name}</label>)}
+              </fieldset>
+            )}
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="button" className="confirm-button" disabled={reportScope !== "team" && !reportMemberIds.length} onClick={() => { setActiveDialog(null); void createEmailReport(); }}>Generate report</button></div>
+          </section>
+        </div>
+      )}
+
       {activeDialog === "report" && emailReport && (
         <div className="modal-backdrop">
           <section className="action-modal report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
             <span className="eyebrow">EMAIL REPORT</span>
             <h2 id="report-title">{emailReport.subject}</h2>
-            <p className="modal-description">The downloadable report contains a consolidated team screenshot and a separate image and written update for every member.</p>
-            <pre className="report-body-preview">{emailReport.body}</pre>
-            <img className="report-team-image" src={emailReport.teamImage} alt="Consolidated team capacity dashboard" />
-            <div className="report-member-previews">{emailReport.memberImages.map((item) => <figure key={item.name}><img src={item.image} alt={`${item.name} dashboard tile`} /><figcaption>{item.name}</figcaption></figure>)}</div>
+            <p className="modal-description">Review the professionally formatted email. Download the HTML report for its images, then attach it to the draft.</p>
+            {reportScope === "several" ? (
+              <div className="separate-reports-list">{emailReport.individualReports.map((report) => (
+                <section key={report.name} className="separate-report-card">
+                  <h3>{report.name}</h3>
+                  <p className="individual-report-summary">{report.body.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>
+                  <img className="individual-report-image" src={report.image} alt={`${report.name} dashboard tile`} />
+                  <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => openIndividualEmailDraft(report)}>Open draft</button><button type="button" className="confirm-button" onClick={() => downloadIndividualReport(report)}>Download {report.name}</button></div>
+                </section>
+              ))}</div>
+            ) : (
+              <iframe className="email-rich-preview" title="Formatted email report preview" srcDoc={reportScope === "single" ? emailReport.individualReports[0]?.emailHtml ?? emailReport.emailHtml : emailReport.emailHtml} sandbox="" />
+            )}
+            {emailReport.teamImage && <img className="report-team-image" src={emailReport.teamImage} alt="Consolidated team capacity dashboard" />}
+            {reportScope !== "several" && <div className="report-member-previews">{emailReport.memberImages.map((item) => <figure key={item.name}><img src={item.image} alt={`${item.name} dashboard tile`} /><figcaption>{item.name}</figcaption></figure>)}</div>}
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Open email draft</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button></div>
           </section>
         </div>
@@ -1035,12 +1219,15 @@ export default function App() {
       )}
 
       {mapOpen && (
-        <div className="modal-backdrop">
-          <section className="action-modal map-modal" role="dialog" aria-modal="true" aria-labelledby="map-title">
+        <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setMapOpen(false); }}>
+          <section className="action-modal map-modal" role="dialog" aria-modal="true" aria-labelledby="map-title" onClick={(event) => event.stopPropagation()}>
             <span className="eyebrow">GLOBAL COVERAGE</span>
             <h2 id="map-title">Team and customer locations</h2>
             <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot customer" /> Customers</span></div>
             <div ref={mapContainerRef} className="team-map-canvas" aria-label="World map showing team and customer locations" />
+            <div className="timezone-capacity-list" aria-label="Available capacity by timezone">
+              {timezoneCapacitySummary(members, customers, quarter).map((item) => <div key={item.timezone}><b>{item.timezone}</b><span>{item.availablePoints.toFixed(1)} pts · {item.percentage}% available</span></div>)}
+            </div>
             <p className="field-hint">Customer pins use the assigned team member's timezone, or backup coverage timezone when set.</p>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setMapOpen(false)}>Close map</button></div>
           </section>

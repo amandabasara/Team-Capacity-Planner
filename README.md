@@ -8,8 +8,9 @@ Quarterly dashboard for team capacity, customer workload, support coverage, and 
 - Member workload is ticket points + temperature + 1 point when quarterly session hours exceed 50. Each member has 10 capacity points.
 - Session hours come from CSV or manual entry. The 0–100 bar is read-only and marks the 80-hour KPI.
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Manual entry accepts a ticket count.
-- The map places team members by timezone and customers by their owner's timezone, or backup coverage timezone when set.
-- Reports include a team screenshot, individual member images, written member updates, and flagged-customer notes. Download the HTML report and attach it to the email draft.
+- The map labels available points and percentage for each member timezone; customer pins use their owner's or backup timezone. Close it or click outside to return.
+- Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
+- Reports can cover the full team, one member, or several separate member reports. Each selected member report can be downloaded or opened as an email draft; the team report also includes the consolidated screenshot. Formatted emails include timezone capacity and flagged-customer notes.
 - Customer and member lists open from the summary totals. Delete actions require typing `delete`.
 
 ## Screenshots
@@ -18,15 +19,23 @@ Quarterly dashboard for team capacity, customer workload, support coverage, and 
 
 ![Available capacity percentage, map button, summary totals, and action buttons](public/capacity-forecast.png)
 
-![Global team and customer map](public/global-map.png)
+![Global map with timezone capacity labels](public/global-map.png)
+
+![Session-hours scale with the 80-hour KPI](public/session-hours-scale.png)
 
 ![Manual ticket count entry](public/manual-ticket-entry.png)
 
 ![Manual session-hour entry](public/manual-session-hours.png)
 
+![Customer image upload and initials fallback](public/customer-image-upload.png)
+
 ![Customer marked with a bright red flag](public/flagged-customer.png)
 
-![Generated email report](public/email-report-preview.png)
+![Report scope selection](public/report-scope-options.png)
+
+![Formatted email report preview](public/email-report-preview.png)
+
+![Separate reports for selected team members](public/several-reports.png)
 
 ## CSV formats
 
