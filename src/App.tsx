@@ -34,7 +34,7 @@ type Customer = {
   flagged?: boolean;
 };
 
-type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "report-options" | "report" | null;
+type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
 type DeleteRequest = { type: "member" | "customer"; id: string } | null;
 type ReportScope = "team" | "single" | "several";
@@ -72,36 +72,11 @@ const supportPrograms = [
   "Platinum SLO",
 ];
 function getTimeZones() {
-  return [
-    "UTC",
-    "Africa/Johannesburg",
-    "America/Anchorage",
-    "America/Los_Angeles",
-    "America/Denver",
-    "America/Chicago",
-    "America/New_York",
-    "America/Toronto",
-    "America/Sao_Paulo",
-    "Europe/London",
-    "Europe/Paris",
-    "Europe/Berlin",
-    "Europe/Helsinki",
-    "Europe/Istanbul",
-    "Asia/Dubai",
-    "Asia/Riyadh",
-    "Asia/Karachi",
-    "Asia/Kolkata",
-    "Asia/Singapore",
-    "Asia/Hong_Kong",
-    "Asia/Shanghai",
-    "Asia/Seoul",
-    "Asia/Tokyo",
-    "Australia/Perth",
-    "Australia/Sydney",
-    "Pacific/Auckland",
-    "America/Phoenix",
-    "Pacific/Honolulu",
-  ];
+  try {
+    return [...new Set(["UTC", "Asia/Kolkata", "Asia/Calcutta", "America/Phoenix", "Pacific/Honolulu", ...Intl.supportedValuesOf("timeZone")])].sort();
+  } catch {
+    return ["UTC", "Africa/Johannesburg", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Toronto", "America/Sao_Paulo", "America/Phoenix", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Helsinki", "Europe/Istanbul", "Asia/Dubai", "Asia/Riyadh", "Asia/Karachi", "Asia/Kolkata", "Asia/Singapore", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Seoul", "Asia/Tokyo", "Australia/Perth", "Australia/Sydney", "Pacific/Auckland", "Pacific/Honolulu"];
+  }
 }
 
 const timeZones = getTimeZones();
@@ -163,8 +138,28 @@ const timezoneCoordinates: Record<string, [number, number]> = {
   "Pacific/Honolulu": [21.3, -157.8],
 };
 
+const stateCoordinates: Record<string, [number, number]> = {
+  Alabama: [32.37, -86.3], Alaska: [58.3, -134.4], Arizona: [33.45, -112.07], Arkansas: [34.75, -92.29],
+  California: [38.58, -121.49], Colorado: [39.74, -104.99], Connecticut: [41.76, -72.68], Delaware: [39.16, -75.52],
+  Florida: [30.44, -84.28], Georgia: [33.75, -84.39], Hawaii: [21.31, -157.86], Idaho: [43.62, -116.2],
+  Illinois: [39.8, -89.65], Indiana: [39.77, -86.16], Iowa: [41.59, -93.62], Kansas: [39.05, -95.68],
+  Kentucky: [38.2, -84.87], Louisiana: [30.45, -91.14], Maine: [44.31, -69.78], Maryland: [38.98, -76.49],
+  Massachusetts: [42.36, -71.06], Michigan: [42.73, -84.56], Minnesota: [44.95, -93.09], Mississippi: [32.3, -90.18],
+  Missouri: [38.58, -92.17], Montana: [46.59, -112.02], Nebraska: [40.81, -96.68], Nevada: [39.16, -119.77],
+  "New Hampshire": [43.21, -71.54], "New Jersey": [40.22, -74.77], "New Mexico": [35.69, -105.94], "New York": [42.65, -73.76],
+  "North Carolina": [35.78, -78.64], "North Dakota": [46.81, -100.78], Ohio: [39.96, -83.0], Oklahoma: [35.47, -97.52],
+  Oregon: [44.94, -123.03], Pennsylvania: [40.26, -76.88], "Rhode Island": [41.82, -71.41], "South Carolina": [34.0, -81.03],
+  "South Dakota": [44.37, -100.35], Tennessee: [36.16, -86.78], Texas: [30.27, -97.74], Utah: [40.76, -111.89],
+  Vermont: [44.26, -72.58], Virginia: [37.54, -77.44], Washington: [47.04, -122.9], "West Virginia": [38.35, -81.63],
+  Wisconsin: [43.07, -89.4], Wyoming: [41.14, -104.82],
+};
+
 function coordinatesForTimezone(timezone?: string): [number, number] {
   return timezoneCoordinates[timezone ?? "UTC"] ?? timezoneCoordinates.UTC;
+}
+
+function coordinatesForMember(member: Member): [number, number] {
+  return stateCoordinates[member.state ?? ""] ?? coordinatesForTimezone(timezoneForMember(member));
 }
 
 const initialMembers: Member[] = [
@@ -350,7 +345,7 @@ function TimezonePicker({ id, value, onChange, required = true }: TimezonePicker
             onChange(timezone);
           }}
         />
-        <span aria-hidden="true">⌄</span>
+        <span className="timezone-chevron" aria-hidden="true" />
       </div>
       <datalist id={`${id}-options`}>
         {timeZones.map((timezone) => <option key={timezone} value={timezone} />)}
@@ -384,6 +379,8 @@ export default function App() {
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
   const [newCustomerImage, setNewCustomerImage] = useState("");
+  const [movingCustomerId, setMovingCustomerId] = useState("");
+  const [moveToMemberId, setMoveToMemberId] = useState("");
   const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
   const [listDialog, setListDialog] = useState<ListDialog>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest>(null);
@@ -535,15 +532,18 @@ export default function App() {
     }).addTo(map);
     const locations = new Map<string, number>();
     const markers = [
-      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`, timezone: timezoneForMember(member), kind: "team" })),
+      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`, timezone: timezoneForMember(member), coordinates: coordinatesForMember(member), kind: "team" })),
       ...customers.map((customer) => {
         const owner = members.find((member) => member.id === customer.memberId);
         const timezone = customer.backupCoverageTimezone ?? (owner ? timezoneForMember(owner) : "UTC");
-        return { name: customer.name, detail: `Customer · ${owner?.name ?? "Unassigned"} · ${timezone}`, timezone, kind: "customer" };
+        const coordinates = customer.backupCoverageTimezone
+          ? coordinatesForTimezone(customer.backupCoverageTimezone)
+          : owner ? coordinatesForMember(owner) : coordinatesForTimezone(timezone);
+        return { name: customer.name, detail: `Customer · ${owner?.name ?? "Unassigned"} · ${timezone}`, timezone, coordinates, kind: "customer" };
       }),
     ];
     for (const marker of markers) {
-      const base = coordinatesForTimezone(marker.timezone);
+      const base = marker.coordinates;
       const locationKey = marker.timezone ?? "UTC";
       const occurrence = locations.get(locationKey) ?? 0;
       locations.set(locationKey, occurrence + 1);
@@ -755,6 +755,21 @@ export default function App() {
     setNewCustomerPrograms([]);
     setNewCustomerImage("");
     setActiveDialog("add-customer");
+  }
+
+  function openMoveCustomer(customer: Customer) {
+    setMovingCustomerId(customer.id);
+    setMoveToMemberId(members.find((member) => member.id !== customer.memberId)?.id ?? "");
+    setActiveDialog("move-customer");
+  }
+
+  function submitMoveCustomer() {
+    const customer = customers.find((item) => item.id === movingCustomerId);
+    const member = members.find((item) => item.id === moveToMemberId);
+    if (!customer || !member || customer.memberId === member.id) return;
+    updateCustomer(customer.id, { memberId: member.id }, `${customer.name} moved to ${member.name}.`);
+    setActiveDialog(null);
+    setMovingCustomerId("");
   }
 
   function openReportScopeDialog() {
@@ -1322,24 +1337,28 @@ export default function App() {
                           {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
                           {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
                     </div>
-                    <div className="temperature-control">
-                      <span className="temperature-value">{customer.temperature}<small>/10</small></span>
-                      <div className="temperature-rail">
-                        <span className="temperature-end cool">COOL</span>
-                        <input
-                          className="temp-slider"
-                          type="range"
-                          min="1"
-                          max="10"
-                          value={customer.temperature}
-                          aria-label={`${customer.name} temperature`}
-                          aria-valuetext={`${customer.temperature} out of 10`}
-                          onChange={(event) => updateCustomer(customer.id, { temperature: Number(event.target.value) })}
-                        />
-                        <span className="temperature-end hot">HOT</span>
-                      </div>
+                        <div className="customer-actions">
+                          <button type="button" className="icon-button" aria-label={`Move ${customer.name}`} title="Move to another team member" onClick={() => openMoveCustomer(customer)}><img src="/move.svg" alt="" /></button>
+                          <button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button>
                     </div>
                   </div>
+                      <div className="temperature-control">
+                        <span className="temperature-value">{customer.temperature}<small>/10</small></span>
+                        <div className="temperature-rail">
+                          <span className="temperature-end cool">COOL</span>
+                          <input
+                            className="temp-slider"
+                            type="range"
+                            min="1"
+                            max="10"
+                            value={customer.temperature}
+                            aria-label={`${customer.name} temperature`}
+                            aria-valuetext={`${customer.temperature} out of 10`}
+                            onChange={(event) => updateCustomer(customer.id, { temperature: Number(event.target.value) })}
+                          />
+                          <span className="temperature-end hot">HOT</span>
+                        </div>
+                      </div>
                   <div className="ticket-scale-field">
                     <div className="scale-heading">
                         <label className="field-label" htmlFor={`tickets-${customer.id}`}>Total tickets opened this quarter</label>
@@ -1393,6 +1412,22 @@ export default function App() {
           </article>
         ))}
       </section>
+
+      {activeDialog === "move-customer" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="move-customer-title" onSubmit={(event) => { event.preventDefault(); submitMoveCustomer(); }}>
+            <span className="eyebrow">CUSTOMER ALIGNMENT</span>
+            <h2 id="move-customer-title">Move customer</h2>
+            <p className="modal-description">Choose the team member who should own {customers.find((customer) => customer.id === movingCustomerId)?.name ?? "this customer"}.</p>
+            <label className="field-label" htmlFor="move-customer-member">Team member</label>
+            <div className="select-shell"><select id="move-customer-member" required value={moveToMemberId} onChange={(event) => setMoveToMemberId(event.target.value)}>
+              <option value="">Choose a team member…</option>
+              {members.filter((member) => member.id !== customers.find((customer) => customer.id === movingCustomerId)?.memberId).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button" disabled={!moveToMemberId}>Move customer</button></div>
+          </form>
+        </div>
+      )}
 
       {activeDialog === "manual-ticket" && (
         <div className="modal-backdrop">
@@ -1474,7 +1509,7 @@ export default function App() {
             if (!newCustomer.trim()) return;
             setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
-              memberId: members[0]?.id ?? "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
+              memberId: "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
@@ -1484,15 +1519,13 @@ export default function App() {
             <h2 id="add-customer-title">Add customer</h2>
             <label className="field-label" htmlFor="new-customer-name">Customer name</label>
             <input id="new-customer-name" required value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} />
-            <label className="customer-image-upload">
-              <span>{newCustomerImage ? "Change customer image" : "Upload customer image"}</span>
+            <label className="customer-image-picker" title="Click the customer image circle to upload or change the image">
               <input type="file" accept="image/*" aria-label="Upload customer image" onChange={(event) => { void uploadCustomerImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+              <span className="customer-image-preview">
+                {newCustomerImage ? <img src={newCustomerImage} alt="Customer preview" /> : <span>{initials(newCustomer.trim() || "Customer")}</span>}
+                <span className="customer-image-overlay">{newCustomerImage ? "Change" : "Upload"}</span>
+              </span>
             </label>
-            <div className="customer-image-preview">
-              {newCustomerImage
-                ? <img src={newCustomerImage} alt="Customer preview" />
-                : <span>{initials(newCustomer.trim() || "Customer")}</span>}
-            </div>
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
@@ -1577,10 +1610,10 @@ export default function App() {
           <section className="action-modal map-modal" role="dialog" aria-modal="true" aria-labelledby="map-title" onClick={(event) => event.stopPropagation()}>
             <span className="eyebrow">GLOBAL COVERAGE</span>
             <h2 id="map-title">Team and customer locations</h2>
-            <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot customer" /> Customers</span></div>
+            <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot customer" /> Customers</span><span><i className="map-legend-dot capacity" /> Available capacity</span></div>
             <div ref={mapContainerRef} className="team-map-canvas" aria-label="World map showing team and customer locations" />
             <div className="timezone-capacity-list" aria-label="Available capacity by timezone">
-              {timezoneCapacitySummary(members, customers, quarter).map((item) => <div key={item.timezone}><b>{item.timezone}</b><span>{item.availablePoints.toFixed(1)} pts · {item.percentage}% available</span></div>)}
+              {timezoneCapacitySummary(members, customers, quarter).map((item) => <div key={item.timezone} style={{ backgroundColor: item.percentage < 25 ? "rgba(157,111,21,.9)" : "rgba(74,45,112,.88)" }}><b>{item.timezone}</b><span>{item.availablePoints.toFixed(1)} pts</span><strong>{item.percentage}% available</strong></div>)}
             </div>
             <p className="field-hint">Customer pins use the assigned team member's timezone, or backup coverage timezone when set.</p>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setMapOpen(false)}>Close map</button></div>
