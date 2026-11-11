@@ -7,7 +7,7 @@ Capacity planning tool for team members designated to specific customers for a p
 - Available points and percentage appear in the banner. The customer estimate assumes 3–6 workload points per customer.
 - Member workload is ticket points + temperature + 1 point when quarterly session hours exceed 50. Each member has 10 capacity points.
 - Session hours come from CSV or manual entry. The static 0–100 bar marks the 80-hour KPI; Capacity Used and opened tickets use matching measurement scales.
-- Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Manual entry accepts a ticket count.
+- Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Add a `Date`, `Created Date`, `Opened Date`, or `Month` column to populate the monthly ticket chart; manual entry updates the quarter total only.
 - The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. The timezone search uses the global IANA list; close the map or click outside to return.
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state.
 - Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
@@ -33,6 +33,8 @@ Google Drive reports are created in the user's Drive. OneDrive reports are saved
 
 ![Available capacity percentage, map button, and quarter selection](public/capacity-forecast.png)
 
+![Team member directory with available capacity percentages](public/team-directory-capacity.png)
+
 ![Adding a team member with state and searchable timezone](public/team-state-timezone.png)
 
 ![Team member states with avatar pins and availability percentages](public/global-map.png)
@@ -44,6 +46,8 @@ Google Drive reports are created in the user's Drive. OneDrive reports are saved
 ![Manual session-hour entry](public/manual-session-hours.png)
 
 ![Customer image upload and initials fallback](public/customer-image-upload.png)
+
+![Customer monthly ticket counts from matching CSV rows](public/customer-scales.png)
 
 ![Customer marked with a bright red flag](public/flagged-customer.png)
 
@@ -57,12 +61,13 @@ Google Drive reports are created in the user's Drive. OneDrive reports are saved
 
 ## CSV formats
 
-Ticket CSV requires `Account Name`; each non-empty row adds one ticket. Optional `Quarter` defaults to the selected quarter.
+Ticket CSV requires `Account Name`; each matched row adds one ticket. `Date`, `Created Date`, or `Opened Date` values populate a month from the ticket date; a `Month` column accepts a full month name, month abbreviation, month number, or `YYYY-MM`. Optional `Quarter` defaults to the date's quarter when a full date is present, otherwise the selected quarter. Rows with an explicit quarter and date are included in the monthly chart only when both values refer to the same quarter.
 
 ```csv
-Account Name,Quarter
-Bank,2026-Q4
-Hospital,2026-Q4
+Account Name,Date,Quarter
+Bank,2026-10-04,2026-Q4
+Bank,2026-11-18,2026-Q4
+Hospital,2026-12-03,2026-Q4
 ```
 
 Session-hour CSV requires `Member` and `Hours`. Rows for the same member and quarter are summed, then capped at 100. Optional `Quarter` defaults to the selected quarter.

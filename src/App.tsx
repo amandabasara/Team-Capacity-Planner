@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
-import type { CSSProperties } from "react";
 import { toPng } from "html-to-image";
+import alignmentHubMark from "./assets/hero.png";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Session } from "@supabase/supabase-js";
@@ -26,6 +26,7 @@ type Customer = {
   memberId: string;
   temperature: number;
   tickets: Record<string, number>;
+  ticketMonths?: Record<string, number>;
   alignmentType?: AlignmentType;
   coverageForMemberId?: string;
   programs?: string[];
@@ -64,6 +65,42 @@ const authenticationRequired = import.meta.env.VITE_AUTH_ENABLED === "true";
 const currentQuarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
 const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
+const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const shortMonthNames = monthNames.map((name) => name.slice(0, 3));
+function quarterMonths(quarter: string) {
+  const match = /^(\d{4})-Q([1-4])$/.exec(quarter);
+  if (!match) return [];
+  const year = Number(match[1]);
+  const firstMonth = (Number(match[2]) - 1) * 3;
+  return [0, 1, 2].map((offset) => {
+    const month = firstMonth + offset;
+    return { key: `${year}-${String(month + 1).padStart(2, "0")}`, label: shortMonthNames[month] };
+  });
+}
+function quarterForMonth(monthKey: string) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
+  return match ? `${match[1]}-Q${Math.ceil(Number(match[2]) / 3)}` : undefined;
+}
+function parseTicketMonth(value: string, fallbackQuarter: string) {
+  const normalized = value.trim();
+  if (!normalized) return undefined;
+  const yearMonth = /^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?(?:[T\s].*)?$/.exec(normalized);
+  if (yearMonth && Number(yearMonth[2]) >= 1 && Number(yearMonth[2]) <= 12) {
+    return `${yearMonth[1]}-${String(Number(yearMonth[2])).padStart(2, "0")}`;
+  }
+  const fallbackYear = /^(\d{4})-Q[1-4]$/.exec(fallbackQuarter)?.[1];
+  const monthNumber = /^(0?[1-9]|1[0-2])$/.exec(normalized);
+  if (monthNumber && fallbackYear) return `${fallbackYear}-${String(Number(normalized)).padStart(2, "0")}`;
+  const namedMonth = /^(?:(\d{4})[\s,./-]+)?([a-z]+)(?:[\s,./-]+(\d{4}))?$/i.exec(normalized);
+  if (namedMonth) {
+    const monthIndex = monthNames.findIndex((name) => name.toLowerCase() === namedMonth[2].toLowerCase() || name.slice(0, 3).toLowerCase() === namedMonth[2].toLowerCase());
+    const year = namedMonth[1] ?? namedMonth[3] ?? fallbackYear;
+    if (monthIndex >= 0 && year) return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+  }
+  const date = new Date(normalized);
+  if (!Number.isNaN(date.valueOf())) return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  return undefined;
+}
 const supportPrograms = [
   "Legacy Gold SLA",
   "Legacy Platinum SLA",
@@ -606,16 +643,19 @@ export default function App() {
       return;
     }
 
-    const headers = parseCsvLine(lines[0]).map((header) => header.trim().toLowerCase());
+    const headers = parseCsvLine(lines[0]).map((header) => header.trim().toLowerCase().replace(/[_-]+/g, " "));
     const accountIndex = headers.indexOf("account name");
     const quarterIndex = headers.indexOf("quarter");
+    const dateIndex = headers.findIndex((header) => ["date", "ticket date", "created date", "opened date", "created at", "opened at"].includes(header));
+    const monthIndex = headers.findIndex((header) => ["month", "ticket month"].includes(header));
+    const ticketMonthIndex = dateIndex >= 0 ? dateIndex : monthIndex;
 
     if (accountIndex < 0) {
       setImportNotice("Ticket CSV needs an Account Name column.");
       return;
     }
 
-    const increments = new Map<string, Record<string, number>>();
+    const increments = new Map<string, { quarters: Record<string, number>; months: Record<string, number> }>();
     let importedRows = 0;
     let skippedRows = 0;
     for (const line of lines.slice(1)) {
@@ -626,9 +666,14 @@ export default function App() {
         skippedRows++;
         continue;
       }
-      const rowQuarter = cells[quarterIndex]?.trim() || quarter;
-      const customerIncrements = increments.get(customer.id) ?? {};
-      customerIncrements[rowQuarter] = (customerIncrements[rowQuarter] ?? 0) + 1;
+      const explicitQuarter = cells[quarterIndex]?.trim();
+      const ticketMonth = ticketMonthIndex >= 0 ? parseTicketMonth(cells[ticketMonthIndex] ?? "", explicitQuarter || quarter) : undefined;
+      const rowQuarter = explicitQuarter || (ticketMonth ? quarterForMonth(ticketMonth) : undefined) || quarter;
+      const customerIncrements = increments.get(customer.id) ?? { quarters: {}, months: {} };
+      customerIncrements.quarters[rowQuarter] = (customerIncrements.quarters[rowQuarter] ?? 0) + 1;
+      if (ticketMonth && quarterForMonth(ticketMonth) === rowQuarter) {
+        customerIncrements.months[ticketMonth] = (customerIncrements.months[ticketMonth] ?? 0) + 1;
+      }
       increments.set(customer.id, customerIncrements);
       importedRows++;
     }
@@ -636,12 +681,13 @@ export default function App() {
       const customerIncrements = increments.get(customer.id);
       if (!customerIncrements) return customer;
       const tickets = { ...customer.tickets };
-      for (const [rowQuarter, count] of Object.entries(customerIncrements)) {
+      for (const [rowQuarter, count] of Object.entries(customerIncrements.quarters)) {
         tickets[rowQuarter] = (tickets[rowQuarter] ?? 0) + count;
       }
       return {
         ...customer,
         tickets,
+        ...(Object.keys(customerIncrements.months).length ? { ticketMonths: { ...customer.ticketMonths, ...Object.fromEntries(Object.entries(customerIncrements.months).map(([month, count]) => [month, (customer.ticketMonths?.[month] ?? 0) + count])) } } : {}),
       };
     }));
     setImportNotice(`${importedRows} ticket row${importedRows === 1 ? "" : "s"} imported${skippedRows ? `; ${skippedRows} skipped because no unique 50%+ customer match was found` : ""}.`);
@@ -1160,7 +1206,7 @@ export default function App() {
   return (
     <main className="app">
       <header className="app-header">
-        <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
+        <div className="brand-mark"><img src={alignmentHubMark} alt="" /></div>
         <div className="header-copy">
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
           <h1>Alignment Hub</h1>
@@ -1308,7 +1354,7 @@ export default function App() {
             <div className="engagement-heading">
               <div>
                 <span className="eyebrow">CUSTOMER PORTFOLIO</span>
-                <h3>Active Customer Engagements</h3>
+                <h3>Active Customer Engagements for {member.name}</h3>
               </div>
               <div className="assignment-control">
                 <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
@@ -1335,8 +1381,9 @@ export default function App() {
 
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
-              const ticketScaleValue = clampScaleValue(tickets, 30);
-              const ticketLabel = tickets >= 30 ? "30+" : String(tickets);
+              const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
+              const ticketAxisMaximum = Math.max(2, ...monthlyTickets.map((month) => month.count));
+              const ticketAxisMiddle = Math.ceil(ticketAxisMaximum / 2);
               return (
                 <div className="customer" key={customer.id}>
                   <div className="customer-top">
@@ -1388,26 +1435,31 @@ export default function App() {
                       </div>
                   <div className="ticket-scale-field">
                     <div className="scale-heading">
-                        <label className="field-label" htmlFor={`tickets-${customer.id}`}>Total tickets opened this quarter</label>
-                      <output htmlFor={`tickets-${customer.id}`}>{ticketLabel}</output>
+                      <span className="field-label">Tickets by month</span>
+                      <output>Total: {tickets}</output>
                     </div>
-                    <div className="range-control ticket-range">
-                      <input
-                        id={`tickets-${customer.id}`}
-                        className="measurement-slider"
-                        type="range"
-                        min="0"
-                        max="30"
-                        value={ticketScaleValue}
-                        style={{ "--range-progress": `${(ticketScaleValue / 30) * 100}%` } as CSSProperties}
-                        aria-label={`${customer.name} total tickets this quarter`}
-                        aria-valuetext={tickets >= 30 ? "30 or more tickets" : `${tickets} tickets`}
-                        onChange={(event) => updateCustomer(customer.id, {
-                          tickets: { ...customer.tickets, [quarter]: Number(event.target.value) },
+                    <p className="field-hint">Monthly counts from matching ticket CSV rows with a Date or Month column.</p>
+                    <div className="monthly-ticket-chart" role="img" aria-label={`${customer.name} monthly tickets in ${quarter}: ${monthlyTickets.map((month) => `${month.label} ${month.count}`).join(", ")}`}>
+                      <div className="monthly-ticket-axis" aria-hidden="true">
+                        <span className="monthly-ticket-axis-title">Tickets</span>
+                        <span className="monthly-ticket-tick top">{ticketAxisMaximum}</span>
+                        <span className="monthly-ticket-tick middle">{ticketAxisMiddle}</span>
+                        <span className="monthly-ticket-tick bottom">0</span>
+                      </div>
+                      <div className="monthly-ticket-plot">
+                        <div className="monthly-ticket-gridlines" aria-hidden="true"><i /><i /><i /></div>
+                        {monthlyTickets.map((month) => {
+                          const barHeight = (month.count / ticketAxisMaximum) * 68;
+                          return (
+                            <div className="monthly-ticket-column" key={month.key}>
+                              <output className="monthly-ticket-value" style={{ bottom: `calc(22px + ${barHeight}px + 3px)` }}>{month.count}</output>
+                              <span className={`monthly-ticket-bar ${month.count ? "" : "empty"}`} style={{ height: `${barHeight}px` }} />
+                              <span className="monthly-ticket-month">{month.label}</span>
+                            </div>
+                          );
                         })}
-                      />
+                      </div>
                     </div>
-                    <div className="scale-labels"><span>0</span><span>30+</span></div>
                     <p className="field-hint ticket-points">{ticketPoints(tickets)} workload pts</p>
                   </div>
                 </div>
@@ -1602,7 +1654,11 @@ export default function App() {
             <span className="eyebrow">DASHBOARD DIRECTORY</span>
             <h2 id="list-title">{listDialog === "members" ? "Team members" : "Customers"} <small>({listDialog === "members" ? members.length : customers.length})</small></h2>
             <ul>{listDialog === "members"
-              ? members.map((member) => <li key={member.id}><span><b>{member.name}</b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+              ? members.map((member) => {
+                const used = memberWorkloadPoints(member, customers, quarter);
+                const available = Math.max(0, Math.round((1 - used / 10) * 100));
+                return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>;
+              })
               : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>

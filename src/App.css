@@ -32,6 +32,7 @@
 .app-header { display: grid; grid-template-columns: 54px minmax(0, 1fr) minmax(0, 280px) minmax(0, 290px); align-items: center; gap: 18px; padding: 24px 28px; background: #17151b; color: #fff; }
 .brand-mark { width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid #8a71a9; }
 .brand-mark img { width: 38px; height: 38px; object-fit: contain; }
+.app-header .brand-mark img { width: 46px; height: 46px; object-fit: cover; object-position: center; }
 .eyebrow { color: var(--muted); font-size: 10px; font-weight: 700; }
 .header-copy .eyebrow { color: #c5b4db; }
 .header-copy, .capacity-insight, .quarter-control { min-width: 0; }
@@ -156,9 +157,21 @@
 .temp-slider::-moz-range-thumb { width: 17px; height: 18px; border: 0; border-radius: 0; background: var(--purple-dark); clip-path: polygon(50% 0, 100% 42%, 67% 42%, 67% 100%, 33% 100%, 33% 42%, 0 42%); filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
 .ticket-scale-field { margin-top: 8px; }
 .ticket-scale-field .field-label { margin-top: 8px; }
-.ticket-scale-field .range-control { height: 22px; padding: 0 4px; border: 1px solid #d8d1df; border-radius: 4px; background: linear-gradient(to bottom, #f8f6fa, #ece8f0); box-shadow: inset 0 1px 2px rgba(34,24,44,.12); }
-.ticket-scale-field .measurement-slider::-webkit-slider-runnable-track { height: 8px; border: 0; border-radius: 4px; background: linear-gradient(to right, #9a78c1 0%, #65448e var(--range-progress), #ded9e4 var(--range-progress), #ded9e4 100%); }
-.ticket-scale-field .measurement-slider::-moz-range-track { height: 8px; border: 0; border-radius: 4px; background: linear-gradient(to right, #9a78c1 0%, #65448e var(--range-progress), #ded9e4 var(--range-progress), #ded9e4 100%); }
+.monthly-ticket-chart { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; height: 112px; margin-top: 7px; }
+.monthly-ticket-axis { position: relative; color: var(--muted); font-size: 8px; line-height: 1; }
+.monthly-ticket-axis-title { position: absolute; top: 50%; left: 0; color: var(--muted); font-size: 8px; transform: translateY(-50%) rotate(180deg); writing-mode: vertical-rl; }
+.monthly-ticket-tick { position: absolute; right: 0; }
+.monthly-ticket-tick.top { top: 0; }
+.monthly-ticket-tick.middle { top: 50%; transform: translateY(-50%); }
+.monthly-ticket-tick.bottom { bottom: 20px; }
+.monthly-ticket-plot { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; height: 112px; padding: 0 5px; }
+.monthly-ticket-gridlines { position: absolute; inset: 0 0 20px; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+.monthly-ticket-gridlines i { height: 0; border-top: 1px solid #e4e0e8; }
+.monthly-ticket-column { position: relative; z-index: 1; display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.monthly-ticket-bar { position: absolute; bottom: 20px; left: 50%; width: min(26px, 64%); border-radius: 3px 3px 0 0; background: linear-gradient(to top, #65448e, #b49acb); transform: translateX(-50%); transition: height 180ms ease; }
+.monthly-ticket-bar.empty { height: 0 !important; }
+.monthly-ticket-value { position: absolute; left: 50%; color: var(--ink); font-size: 9px; font-weight: 650; line-height: 1; transform: translateX(-50%); }
+.monthly-ticket-month { position: absolute; right: 0; bottom: 1px; left: 0; color: var(--muted); font-size: 8px; text-align: center; }
 .ticket-points { margin: 4px 0 0; text-align: right; }
 .engagement-heading { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); }
 .engagement-heading h3 { margin: 3px 0 0; color: var(--ink); font-size: 13px; }
@@ -236,6 +249,8 @@
 .list-modal li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
 .list-modal li b, .list-modal li small { display: block; }
 .list-modal li b { font-size: 12px; }
+.member-directory-name { display: flex !important; align-items: center; gap: 8px; }
+.list-modal li .member-availability { display: inline-flex; align-items: center; margin: 0; padding: 3px 6px; border-radius: 10px; background: #e8f4ec; color: #286342; font-size: 9px; font-weight: 700; }
 .directory-customer-name { display: flex !important; align-items: center; gap: 5px; }
 .directory-customer-name img { width: 14px; height: 14px; filter: brightness(0) saturate(100%) invert(19%) sepia(98%) saturate(5180%) hue-rotate(353deg) brightness(96%) contrast(112%); }
 .list-modal li small { margin-top: 2px; color: var(--muted); font-size: 10px; }
