@@ -1,6 +1,6 @@
-# Team Capacity Planner
+# Alignment Hub
 
-Quarterly dashboard for team capacity, customer workload, support coverage, and reports. Login is disabled by default; dashboard data is stored in this browser.
+Capacity planning tool for team members designated to specific customers for a proactive and reactive customer support experience. Login is disabled by default; dashboard data is stored in this browser.
 
 ## Dashboard
 
@@ -28,12 +28,6 @@ Authentication is disabled by default. To enable it, set `VITE_AUTH_ENABLED=true
 Google Drive reports are created in the user's Drive. OneDrive reports are saved in the app folder. Customer/team records remain in browser storage, separated by signed-in account; they are not automatically uploaded to the drive.
 
 ## Screenshots
-
-![Secure email/password login](public/secure-login.png)
-
-![Account creation with OneDrive or Google Drive choice](public/account-signup.png)
-
-![Connect the signed-in account to a report storage drive](public/storage-drive-connect.png)
 
 ![Dashboard overview](public/planner-overview.png)
 

@@ -887,7 +887,7 @@ export default function App() {
         `${item.timezone}: ${item.availablePoints.toFixed(1)} of ${item.totalPoints} points available (${item.percentage}%, ${item.members} team member${item.members === 1 ? "" : "s"}).`
       );
       const reportTitle = reportScope === "team"
-        ? `Team Capacity Report - ${quarter}`
+        ? `Alignment Hub Report - ${quarter}`
         : reportScope === "single"
           ? `${targetStats[0].member.name} Capacity Report - ${quarter}`
           : `Selected Team Member Reports - ${quarter}`;
@@ -916,7 +916,7 @@ export default function App() {
             const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
             const memberFlagged = memberCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
             const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
-            const subject = `${stats.member.name} Capacity Report - ${quarter}`;
+            const subject = `${stats.member.name} Alignment Hub Report - ${quarter}`;
             const update = memberUpdates[index];
             const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: ${escapeHtml(authSession?.user.email ?? "")}</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
             const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:24px;background:#f7f6f8;font:14px/1.6 Arial,sans-serif">${memberEmailHtml}<img src="${memberImages[index].image}" alt="${escapeHtml(stats.member.name)} capacity tile" style="display:block;width:100%;max-width:720px;height:auto;margin:20px auto"></body></html>`;
@@ -928,7 +928,7 @@ export default function App() {
         <body><main class="report"><h1>${escapeHtml(reportTitle)}</h1>
         ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
 <div class="members">${memberSections}</div></main></body></html>`;
-          setEmailReport({ subject: reportTitle, recipientEmail: authSession?.user.email ?? "", body, html, emailHtml, teamImage, memberImages, individualReports });
+          setEmailReport({ subject: reportTitle, recipientEmail: authSession?.user.email ?? "", body, html, emailHtml: emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB"), teamImage, memberImages, individualReports: individualReports.map((report) => ({ ...report, emailHtml: report.emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB") })) });
       setActiveDialog("report");
       showFeedback("Email report generated with team and member images.");
     } catch {
@@ -1163,8 +1163,8 @@ export default function App() {
         <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
         <div className="header-copy">
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
-          <h1>Team capacity</h1>
-          <p>Quarterly workload, ownership, and customer temperature.</p>
+          <h1>Alignment Hub</h1>
+          <p>Capacity planning tool for team members designated to specific customers for a proactive and reactive customer support experience.</p>
         </div>
         <section className="capacity-insight" aria-label="Team capacity forecast">
           <div className="capacity-insight-heading">
@@ -1677,7 +1677,7 @@ export default function App() {
         </div>
       )}
       {actionFeedback && <div className="action-feedback" role="status" aria-live="polite"><img src="/green-check.svg" alt="" />{actionFeedback}</div>}
-      <footer className="app-footer"><span>TEAM CAPACITY PLANNER</span><span>Changes are saved in this browser.</span></footer>
+      <footer className="app-footer"><span>ALIGNMENT HUB</span><span>Changes are saved in this browser.</span></footer>
     </main>
   );
 }
