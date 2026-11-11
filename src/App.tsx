@@ -530,57 +530,51 @@ export default function App() {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
     }).addTo(map);
-    const locations = new Map<string, number>();
-    const markers = [
-      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`, timezone: timezoneForMember(member), coordinates: coordinatesForMember(member), kind: "team" })),
-      ...customers.map((customer) => {
-        const owner = members.find((member) => member.id === customer.memberId);
-        const timezone = customer.backupCoverageTimezone ?? (owner ? timezoneForMember(owner) : "UTC");
-        const coordinates = customer.backupCoverageTimezone
-          ? coordinatesForTimezone(customer.backupCoverageTimezone)
-          : owner ? coordinatesForMember(owner) : coordinatesForTimezone(timezone);
-        return { name: customer.name, detail: `Customer · ${owner?.name ?? "Unassigned"} · ${timezone}`, timezone, coordinates, kind: "customer" };
-      }),
-    ];
-    for (const marker of markers) {
-      const base = marker.coordinates;
-      const locationKey = marker.timezone ?? "UTC";
-      const occurrence = locations.get(locationKey) ?? 0;
-      locations.set(locationKey, occurrence + 1);
-      const angle = occurrence * 2.4;
-      const radius = occurrence ? 5 + Math.sqrt(occurrence) * 4 : 0;
-      const lat = base[0] + Math.sin(angle) * radius;
-      const lng = base[1] + Math.cos(angle) * radius;
-      const icon = L.divIcon({
-        className: "team-map-leaflet-icon",
-        html: `<span class="team-map-pin ${marker.kind}"><span>${escapeHtml(initials(marker.name))}</span></span>`,
-        iconSize: [28, 38],
-        iconAnchor: [14, 36],
-      });
-      const popup = document.createElement("div");
-      const name = document.createElement("strong");
-      name.textContent = marker.name;
-      const detail = document.createElement("span");
-      detail.textContent = marker.detail;
-      popup.append(name, detail);
-      L.marker([lat, lng], { icon, title: `${marker.name} · ${marker.kind}` }).addTo(map).bindPopup(popup);
-    }
-    for (const capacity of timezoneCapacitySummary(members, customers, quarter)) {
-      L.circleMarker(coordinatesForTimezone(capacity.timezone), {
-        radius: 5,
-        color: capacity.percentage < 25 ? "#c6921d" : "#27835c",
-        fillColor: capacity.percentage < 25 ? "#f2c65d" : "#59b987",
-        fillOpacity: 0.9,
-        weight: 2,
-      }).addTo(map).bindTooltip(`${capacity.timezone}: ${capacity.availablePoints.toFixed(1)} pts available (${capacity.percentage}%)`, {
-        sticky: true,
-        direction: "right",
-        offset: [8, -8],
-        className: "timezone-capacity-tooltip",
-      }).bindPopup(`${capacity.timezone}: ${capacity.availablePoints.toFixed(1)} pts available (${capacity.percentage}%) · ${capacity.members} team member${capacity.members === 1 ? "" : "s"}`);
-    }
-    map.fitWorld({ padding: [8, 8] });
-    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 100);
+    const markers = members.map((member) => {
+      const used = memberWorkloadPoints(member, customers, quarter);
+      return {
+        name: member.name,
+        state: member.state ?? "State unknown",
+        detail: `${member.name} · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`,
+        available: Math.max(0, Math.round((1 - used / 10) * 100)),
+        fill: Math.min(100, (used / 10) * 100),
+        coordinates: coordinatesForMember(member),
+      };
+    });
+    const memberBounds = L.latLngBounds(members.map((member) => coordinatesForMember(member)));
+    const resizeTimer = window.setTimeout(() => {
+      map.invalidateSize();
+      if (members.length > 1) map.fitBounds(memberBounds, { padding: [42, 42], maxZoom: map.getSize().x < 500 ? 3 : 4 });
+      else map.fitWorld({ padding: [8, 8] });
+      const placedPoints: L.Point[] = [];
+      const mapSize = map.getSize();
+      for (const marker of markers) {
+        const statePoint = map.latLngToContainerPoint(marker.coordinates);
+        const offsets: [number, number][] = [[0, 0], [68, 0], [-68, 0], [0, 68], [0, -68], [68, 68], [-68, 68], [68, -68], [-68, -68], [136, 0], [-136, 0], [0, 136], [0, -136]];
+        const displayPoint = offsets
+          .map(([x, y]) => statePoint.add([x, y]))
+          .find((point) => point.x >= 31 && point.x <= mapSize.x - 31 && point.y >= 52 && point.y <= mapSize.y - 10 &&
+            placedPoints.every((placed) => Math.abs(placed.x - point.x) >= 62 || Math.abs(placed.y - point.y) >= 62)) ?? statePoint;
+        const displayCoordinates = map.containerPointToLatLng(displayPoint);
+        if (displayPoint.distanceTo(statePoint) > 8) {
+          L.polyline([marker.coordinates, displayCoordinates], { color: "#6f46a6", weight: 1, opacity: 0.55, dashArray: "2 4", interactive: false }).addTo(map);
+        }
+        const icon = L.divIcon({
+          className: "team-map-leaflet-icon",
+          html: `<span class="team-map-marker"><b class="team-map-percent ${marker.available < 25 ? "low" : ""}">${marker.available}%</b><span class="team-map-face" style="background-image:linear-gradient(to top,rgba(111,70,166,.5) ${marker.fill}%,transparent ${marker.fill}%)">${escapeHtml(initials(marker.name))}</span><i class="team-map-pointer"></i></span>`,
+          iconSize: [62, 62],
+          iconAnchor: [31, 52],
+        });
+        const popup = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = marker.name;
+        const detail = document.createElement("span");
+        detail.textContent = marker.detail;
+        popup.append(name, detail);
+        L.marker(displayCoordinates, { icon, title: marker.detail }).addTo(map).bindPopup(popup);
+        placedPoints.push(displayPoint);
+      }
+    }, 100);
     return () => {
       window.clearTimeout(resizeTimer);
       map.remove();
@@ -1275,11 +1269,16 @@ export default function App() {
               ><img src="/trash.svg" alt="" /></button>
             </div>
 
-            <div className="capacity-summary">
-              <div><span>Capacity used</span><strong>{used} <small>/ 10 pts</small></strong></div>
-            </div>
-            <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={10} aria-valuenow={Math.min(used, 10)}>
-              <span style={{ width: `${fill}%` }} />
+            <div className="capacity-used-field">
+              <div className="scale-heading">
+                <span className="field-label">Capacity Used</span>
+                <output>{used} / 10 pts</output>
+              </div>
+              <p className="field-hint">Ticket, temperature, and session-hour workload.</p>
+              <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={10} aria-valuenow={Math.min(used, 10)}>
+                <span style={{ width: `${fill}%` }} />
+              </div>
+              <div className="scale-labels capacity-labels"><span>0 pts</span><span>10 pts</span></div>
             </div>
 
             <div className="session-hours-field">
@@ -1304,6 +1303,34 @@ export default function App() {
                 </span>
               </div>
               <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
+            </div>
+
+            <div className="engagement-heading">
+              <div>
+                <span className="eyebrow">CUSTOMER PORTFOLIO</span>
+                <h3>Active Customer Engagements</h3>
+              </div>
+              <div className="assignment-control">
+                <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
+                <div className="select-shell">
+                  <select
+                    id={`assign-${member.id}`}
+                    value=""
+                    onChange={(event) => {
+                      if (event.target.value) {
+                        setAlignmentType("permanent");
+                        setCoverageForMemberId("");
+                        setPendingAlignment({ customerId: event.target.value, memberId: member.id });
+                      }
+                    }}
+                  >
+                    <option value="">Choose a customer…</option>
+                    {customers.filter((customer) => customer.memberId !== member.id).map((customer) =>
+                      <option key={customer.id} value={customer.id}>{customer.name}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
             </div>
 
             {assigned.map((customer) => {
@@ -1387,28 +1414,6 @@ export default function App() {
               );
             })}
 
-            <div className="assignment-control">
-              <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
-              <p className="field-hint">Select a customer to review its alignment.</p>
-              <div className="select-shell">
-                <select
-                  id={`assign-${member.id}`}
-                  value=""
-                  onChange={(event) => {
-                    if (event.target.value) {
-                      setAlignmentType("permanent");
-                      setCoverageForMemberId("");
-                      setPendingAlignment({ customerId: event.target.value, memberId: member.id });
-                    }
-                  }}
-                >
-                  <option value="">Choose a customer…</option>
-                  {customers.filter((customer) => customer.memberId !== member.id).map((customer) =>
-                    <option key={customer.id} value={customer.id}>{customer.name}</option>
-                  )}
-                </select>
-              </div>
-            </div>
           </article>
         ))}
       </section>
@@ -1598,7 +1603,7 @@ export default function App() {
             <h2 id="list-title">{listDialog === "members" ? "Team members" : "Customers"} <small>({listDialog === "members" ? members.length : customers.length})</small></h2>
             <ul>{listDialog === "members"
               ? members.map((member) => <li key={member.id}><span><b>{member.name}</b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>)
-              : customers.map((customer) => <li key={customer.id}><span><b>{customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}{customer.flagged ? " · Flagged red" : ""}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
           </section>
@@ -1609,13 +1614,10 @@ export default function App() {
         <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setMapOpen(false); }}>
           <section className="action-modal map-modal" role="dialog" aria-modal="true" aria-labelledby="map-title" onClick={(event) => event.stopPropagation()}>
             <span className="eyebrow">GLOBAL COVERAGE</span>
-            <h2 id="map-title">Team and customer locations</h2>
-            <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot customer" /> Customers</span><span><i className="map-legend-dot capacity" /> Available capacity</span></div>
-            <div ref={mapContainerRef} className="team-map-canvas" aria-label="World map showing team and customer locations" />
-            <div className="timezone-capacity-list" aria-label="Available capacity by timezone">
-              {timezoneCapacitySummary(members, customers, quarter).map((item) => <div key={item.timezone} style={{ backgroundColor: item.percentage < 25 ? "rgba(157,111,21,.9)" : "rgba(74,45,112,.88)" }}><b>{item.timezone}</b><span>{item.availablePoints.toFixed(1)} pts</span><strong>{item.percentage}% available</strong></div>)}
-            </div>
-            <p className="field-hint">Customer pins use the assigned team member's timezone, or backup coverage timezone when set.</p>
+            <h2 id="map-title">Team member locations</h2>
+            <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot capacity" /> Availability above each pin</span></div>
+            <div ref={mapContainerRef} className="team-map-canvas" aria-label="Map showing team member locations" />
+            <p className="field-hint">Pins mark each member's state; connectors separate nearby pins. Customer accounts are not shown on this map.</p>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setMapOpen(false)}>Close map</button></div>
           </section>
         </div>

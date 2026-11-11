@@ -6,15 +6,15 @@ Quarterly dashboard for team capacity, customer workload, support coverage, and 
 
 - Available points and percentage appear in the banner. The customer estimate assumes 3–6 workload points per customer.
 - Member workload is ticket points + temperature + 1 point when quarterly session hours exceed 50. Each member has 10 capacity points.
-- Session hours come from CSV or manual entry. The 0–100 bar is read-only and marks the 80-hour KPI.
+- Session hours come from CSV or manual entry. The static 0–100 bar marks the 80-hour KPI; Capacity Used and opened tickets use matching measurement scales.
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Manual entry accepts a ticket count.
-- The map pins members in their state, shows an opaque capacity column for each timezone, and uses the full searchable IANA timezone list. Customer pins follow their owner or backup timezone. Close it or click outside to return.
+- The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. The timezone search uses the global IANA list; close the map or click outside to return.
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state.
 - Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
 - Customer and member lists open from the summary totals. Delete actions require typing `delete`.
-- Each customer card has protected delete and move-to-member actions in its upper-right corner.
+- Each member card has an Active Customer Engagements header with its alignment control. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
 
 ## Optional secure access
 
@@ -41,9 +41,7 @@ Google Drive reports are created in the user's Drive. OneDrive reports are saved
 
 ![Adding a team member with state and searchable timezone](public/team-state-timezone.png)
 
-![Global map with timezone capacity labels](public/global-map.png)
-
-![Available capacity shown as highlighted timezone columns](public/global-map-capacity-columns.png)
+![Team member states with avatar pins and availability percentages](public/global-map.png)
 
 ![Session-hours scale with the 80-hour KPI](public/session-hours-scale.png)
 
@@ -54,6 +52,8 @@ Google Drive reports are created in the user's Drive. OneDrive reports are saved
 ![Customer image upload and initials fallback](public/customer-image-upload.png)
 
 ![Customer marked with a bright red flag](public/flagged-customer.png)
+
+![Flagged customer name in the dashboard directory](public/customer-directory-flag.png)
 
 ![Report scope selection](public/report-scope-options.png)
 
