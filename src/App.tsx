@@ -108,15 +108,14 @@ const supportPrograms = [
   "Advanced SLO",
   "Platinum SLO",
 ];
-function getTimeZones() {
-  try {
-    return [...new Set(["UTC", "Asia/Kolkata", "Asia/Calcutta", "America/Phoenix", "Pacific/Honolulu", ...Intl.supportedValuesOf("timeZone")])].sort();
-  } catch {
-    return ["UTC", "Africa/Johannesburg", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Toronto", "America/Sao_Paulo", "America/Phoenix", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Helsinki", "Europe/Istanbul", "Asia/Dubai", "Asia/Riyadh", "Asia/Karachi", "Asia/Kolkata", "Asia/Singapore", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Seoul", "Asia/Tokyo", "Australia/Perth", "Australia/Sydney", "Pacific/Auckland", "Pacific/Honolulu"];
-  }
-}
-
-const timeZones = getTimeZones();
+const timeZones = [
+  { value: "America/New_York", label: "Eastern Time (ET)" },
+  { value: "America/Chicago", label: "Central Time (CT)" },
+  { value: "America/Denver", label: "Mountain Time (MT)" },
+  { value: "America/Los_Angeles", label: "Pacific Time (PT)" },
+  { value: "America/Anchorage", label: "Alaska Time (AKT)" },
+  { value: "Pacific/Honolulu", label: "Hawaii Time (HT)" },
+];
 const usStates = [
   "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia",
   "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts",
@@ -208,12 +207,12 @@ const initialMembers: Member[] = [
 ];
 
 const initialCustomers: Customer[] = [
-  { id: "c1", name: "Bank", image: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: { [currentQuarter]: 12 }, programs: [] },
-  { id: "c2", name: "Edu Institution", image: "https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=240&q=85", memberId: "m2", temperature: 6, tickets: { [currentQuarter]: 24 }, programs: [] },
-  { id: "c3", name: "Hospital", image: "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=240&q=85", memberId: "m3", temperature: 3, tickets: { [currentQuarter]: 7 }, programs: [] },
-  { id: "c4", name: "Bigger Bank", image: "https://images.unsplash.com/photo-1444653614773-995cb1ef9efa?auto=format&fit=crop&w=240&q=85", memberId: "m4", temperature: 7, tickets: { [currentQuarter]: 18 }, programs: [] },
-  { id: "c5", name: "Smaller Bank", image: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=240&q=85", memberId: "m5", temperature: 5, tickets: { [currentQuarter]: 9 }, programs: [] },
-  { id: "c6", name: "Retail Store", image: "https://images.unsplash.com/photo-1604719312566-8912e9c8a9a9?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: { [currentQuarter]: 15 }, programs: [] },
+  { id: "c1", name: "Bank", image: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
+  { id: "c2", name: "Edu Institution", image: "https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=240&q=85", memberId: "m2", temperature: 6, tickets: {}, programs: [] },
+  { id: "c3", name: "Hospital", image: "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=240&q=85", memberId: "m3", temperature: 3, tickets: {}, programs: [] },
+  { id: "c4", name: "Bigger Bank", image: "https://images.unsplash.com/photo-1444653614773-995cb1ef9efa?auto=format&fit=crop&w=240&q=85", memberId: "m4", temperature: 7, tickets: {}, programs: [] },
+  { id: "c5", name: "Smaller Bank", image: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=240&q=85", memberId: "m5", temperature: 5, tickets: {}, programs: [] },
+  { id: "c6", name: "Retail Store", image: "https://images.unsplash.com/photo-1604719312566-8912e9c8a9a9?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
 ];
 
 function readSaved<T>(key: string, fallback: T): T {
@@ -307,6 +306,7 @@ function readImageAsDataUrl(file: File) {
 }
 
 function ticketPoints(tickets: number) {
+  if (tickets <= 0) return 0;
   if (tickets < 10) return 1;
   if (tickets < 20) return 2;
   if (tickets <= 30) return 3;
@@ -367,28 +367,14 @@ type TimezonePickerProps = {
 function TimezonePicker({ id, value, onChange, required = true }: TimezonePickerProps) {
   return (
     <div className="timezone-picker">
-      <label className="field-label" htmlFor={id}>Search or select timezone</label>
-      <div className="timezone-input-shell">
-        <input
-          id={id}
-          type="text"
-          list={`${id}-options`}
-          value={value}
-          required={required}
-          autoComplete="off"
-          placeholder="Type a city or timezone…"
-          onChange={(event) => {
-            const timezone = event.target.value;
-            event.currentTarget.setCustomValidity(timezone && !timeZones.includes(timezone) ? "Choose a timezone from the suggested list." : "");
-            onChange(timezone);
-          }}
-        />
-        <span className="timezone-chevron" aria-hidden="true" />
+      <label className="field-label" htmlFor={id}>US time zone</label>
+      <div className="select-shell">
+        <select id={id} value={value} required={required} onChange={(event) => onChange(event.target.value)}>
+          <option value="">Choose a time zone…</option>
+          {timeZones.map((timezone) => <option key={timezone.value} value={timezone.value}>{timezone.label}</option>)}
+        </select>
       </div>
-      <datalist id={`${id}-options`}>
-        {timeZones.map((timezone) => <option key={timezone} value={timezone} />)}
-      </datalist>
-      <span className="field-hint">Search the global timezone list as you type.</span>
+      <span className="field-hint">Ordered east to west, followed by Alaska and Hawaii.</span>
     </div>
   );
 }
@@ -398,6 +384,11 @@ export default function App() {
   const [members, setMembers] = useState<Member[]>(() => !authenticationRequired && legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
   const [customers, setCustomers] = useState<Customer[]>(() => !authenticationRequired && legacyDataOwnerId ? loadCustomers(`capacity-customers:${legacyDataOwnerId}`) : loadCustomers());
   const [authSession, setAuthSession] = useState<Session | null>(null);
+  const dashboardIconKey = authSession?.user.id
+    ? `capacity-dashboard-icon:${authSession.user.id}`
+    : legacyDataOwnerId ? `capacity-dashboard-icon:${legacyDataOwnerId}` : "capacity-dashboard-icon";
+  const [customDashboardIcon, setCustomDashboardIcon] = useState(() => localStorage.getItem(dashboardIconKey) ?? "");
+  const dashboardIconInputRef = useRef<HTMLInputElement>(null);
   const [authLoading, setAuthLoading] = useState(authenticationRequired && authConfigured);
   const [accountDataReady, setAccountDataReady] = useState(!authenticationRequired);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -468,6 +459,10 @@ export default function App() {
       }
       if (session && !startedAt) localStorage.setItem("capacity-login-started-at", String(Date.now()));
       setAuthSession(session);
+      const iconKey = session?.user.id
+        ? `capacity-dashboard-icon:${session.user.id}`
+        : legacyDataOwnerId ? `capacity-dashboard-icon:${legacyDataOwnerId}` : "capacity-dashboard-icon";
+      setCustomDashboardIcon(localStorage.getItem(iconKey) ?? "");
       const metadata = session?.user.user_metadata ?? {};
       const savedDrive = metadata.connected_drive as DriveProvider | undefined;
       const preferredDrive = metadata.preferred_drive as DriveProvider | undefined;
@@ -488,7 +483,7 @@ export default function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [legacyDataOwnerId]);
 
   useEffect(() => {
     if (!authenticationRequired) return;
@@ -524,6 +519,37 @@ export default function App() {
     const userId = authenticationRequired ? authSession?.user.id : legacyDataOwnerId;
     localStorage.setItem(userId ? `capacity-customers:${userId}` : "capacity-customers", JSON.stringify(customers));
   }, [customers, authSession?.user.id, accountDataReady, legacyDataOwnerId]);
+
+  async function uploadDashboardIcon(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showFeedback("Choose an image file for the dashboard icon.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showFeedback("Dashboard icons must be smaller than 2 MB.");
+      return;
+    }
+    try {
+      const source = await readImageAsDataUrl(file);
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      const size = Math.min(image.naturalWidth, image.naturalHeight);
+      const canvas = document.createElement("canvas");
+      canvas.width = 128;
+      canvas.height = 128;
+      const context = canvas.getContext("2d");
+      if (!context || !size) throw new Error("Could not crop the dashboard icon.");
+      context.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2, size, size, 0, 0, 128, 128);
+      const icon = canvas.toDataURL("image/png");
+      localStorage.setItem(dashboardIconKey, icon);
+      setCustomDashboardIcon(icon);
+      showFeedback("Dashboard icon updated.");
+    } catch {
+      showFeedback("Could not save the dashboard icon.");
+    }
+  }
 
   useEffect(() => {
     if (!authenticationRequired || !authSession || !supabase) return;
@@ -1207,7 +1233,10 @@ export default function App() {
   return (
     <main className="app">
       <header className="app-header">
-        <div className="brand-mark"><img src={alignmentHubMark} alt="" /></div>
+        <button type="button" className="brand-mark dashboard-icon-button" aria-label="Upload custom dashboard icon" title="Upload custom dashboard icon" onClick={() => dashboardIconInputRef.current?.click()}>
+          <img src={customDashboardIcon || alignmentHubMark} alt="" />
+        </button>
+        <input ref={dashboardIconInputRef} className="dashboard-icon-input" type="file" accept="image/*" aria-label="Select a custom dashboard icon" onChange={(event) => { void uploadDashboardIcon(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
         <div className="header-copy">
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
           <h1>Alignment Hub</h1>
@@ -1536,7 +1565,7 @@ export default function App() {
         <div className="modal-backdrop">
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-member-title" onSubmit={(event) => {
             event.preventDefault();
-            if (!newMember.trim() || !usStates.includes(newMemberState) || !timeZones.includes(newMemberTimezone)) return;
+            if (!newMember.trim() || !usStates.includes(newMemberState) || !timeZones.some((timezone) => timezone.value === newMemberTimezone)) return;
             setMembers((all) => [{
               id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", state: newMemberState, timezone: newMemberTimezone,
               quarterlyHours: { [quarter]: 0 },

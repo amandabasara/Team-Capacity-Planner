@@ -6,10 +6,14 @@ Capacity planning tool for team members designated to specific customers for a p
 
 - Available points and percentage appear in the banner. The customer estimate assumes 3–6 workload points per customer.
 - Per-member quarterly workload is customer ticket points + temperature points + session-hours points. Ticket counts below 10 are 1 point, 10–19 are 2, 20–30 are 3, and above 30 are 4. Each customer adds its temperature score; members add 1 session-hours point when the quarter exceeds 50 hours. Each member has 10 capacity points.
+- Customers without imported or manually entered tickets start with zero ticket workload points.
+- Customers with no imported or manually entered tickets start at 0 ticket workload points.
 - Session hours come from CSV or manual entry. The static 0–100 bar marks the 80-hour KPI; Capacity Used and opened tickets use matching measurement scales.
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Add a `Date`, `Created Date`, `Opened Date`, or `Month` column to populate the monthly ticket chart; manual entry updates the quarter total only.
 - The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. The timezone search uses the global IANA list; close the map or click outside to return.
-- Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state.
+- Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state and choose from Eastern, Central, Mountain, Pacific, Alaska, and Hawaii timezones, in that order.
+- Click the dashboard mark to upload a custom icon. Images are center-cropped to a square and saved for the current browser account.
+- New team-member timezones are Eastern, Central, Mountain, Pacific, Alaska, and Hawaii, in westward order. Click the dashboard mark to upload a custom square-cropped icon; it is saved with the current account in this browser.
 - Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
