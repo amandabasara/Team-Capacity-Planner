@@ -4,12 +4,15 @@ import type { CSSProperties } from "react";
 import { toPng } from "html-to-image";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import type { Session } from "@supabase/supabase-js";
+import { authConfigured, supabase } from "./lib/supabase";
 import "./App.css";
 
 type Member = {
   id: string;
   name: string;
   role: string;
+  state?: string;
   timezone?: string;
   quarterlyHours: Record<string, number>;
 };
@@ -35,6 +38,8 @@ type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-custo
 type ListDialog = "members" | "customers" | null;
 type DeleteRequest = { type: "member" | "customer"; id: string } | null;
 type ReportScope = "team" | "single" | "several";
+type DriveProvider = "google" | "onedrive";
+type SessionWithProviderToken = Session & { provider_token?: string };
 type IndividualReport = {
   name: string;
   subject: string;
@@ -45,6 +50,7 @@ type IndividualReport = {
 };
 type ReportSnapshot = {
   subject: string;
+  recipientEmail: string;
   body: string;
   html: string;
   emailHtml: string;
@@ -64,13 +70,6 @@ const supportPrograms = [
   "Advanced SLO",
   "Platinum SLO",
 ];
-const alignmentPrograms = [
-  "Legacy Designated Support Engineer (DSE)",
-  "Advanced Support Focal (ASF)",
-  "Platinum Support Experience Engineer (PSEE)",
-  "Backup Coverage",
-];
-
 function getTimeZones() {
   return [
     "UTC",
@@ -99,10 +98,39 @@ function getTimeZones() {
     "Australia/Perth",
     "Australia/Sydney",
     "Pacific/Auckland",
+    "America/Phoenix",
+    "Pacific/Honolulu",
   ];
 }
 
 const timeZones = getTimeZones();
+const usStates = [
+  "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia",
+  "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts",
+  "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico",
+  "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island", "South Carolina",
+  "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming",
+];
+const stateTimezones: Record<string, string> = {
+  Alabama: "America/Chicago", Alaska: "America/Anchorage", Arizona: "America/Phoenix", Arkansas: "America/Chicago",
+  California: "America/Los_Angeles", Colorado: "America/Denver", Connecticut: "America/New_York", Delaware: "America/New_York",
+  Florida: "America/New_York", Georgia: "America/New_York", Hawaii: "Pacific/Honolulu", Idaho: "America/Denver",
+  Illinois: "America/Chicago", Indiana: "America/New_York", Iowa: "America/Chicago", Kansas: "America/Chicago",
+  Kentucky: "America/New_York", Louisiana: "America/Chicago", Maine: "America/New_York", Maryland: "America/New_York",
+  Massachusetts: "America/New_York", Michigan: "America/New_York", Minnesota: "America/Chicago", Mississippi: "America/Chicago",
+  Missouri: "America/Chicago", Montana: "America/Denver", Nebraska: "America/Chicago", Nevada: "America/Los_Angeles",
+  "New Hampshire": "America/New_York", "New Jersey": "America/New_York", "New Mexico": "America/Denver", "New York": "America/New_York",
+  "North Carolina": "America/New_York", "North Dakota": "America/Chicago", Ohio: "America/New_York", Oklahoma: "America/Chicago",
+  Oregon: "America/Los_Angeles", Pennsylvania: "America/New_York", "Rhode Island": "America/New_York", "South Carolina": "America/New_York",
+  "South Dakota": "America/Chicago", Tennessee: "America/Chicago", Texas: "America/Chicago", Utah: "America/Denver",
+  Vermont: "America/New_York", Virginia: "America/New_York", Washington: "America/Los_Angeles", "West Virginia": "America/New_York",
+  Wisconsin: "America/Chicago", Wyoming: "America/Denver",
+};
+
+function timezoneForMember(member: Member) {
+  return stateTimezones[member.state ?? ""] ?? member.timezone ?? "UTC";
+}
+
 const timezoneCoordinates: Record<string, [number, number]> = {
   UTC: [0, 0],
   "Africa/Johannesburg": [-26.2, 28.0],
@@ -113,6 +141,7 @@ const timezoneCoordinates: Record<string, [number, number]> = {
   "America/New_York": [40.7, -74.0],
   "America/Toronto": [43.7, -79.4],
   "America/Sao_Paulo": [-23.6, -46.6],
+  "America/Phoenix": [33.4, -112.1],
   "Europe/London": [51.5, -0.1],
   "Europe/Paris": [48.9, 2.4],
   "Europe/Berlin": [52.5, 13.4],
@@ -130,6 +159,7 @@ const timezoneCoordinates: Record<string, [number, number]> = {
   "Australia/Perth": [-31.9, 115.9],
   "Australia/Sydney": [-33.9, 151.2],
   "Pacific/Auckland": [-36.9, 174.8],
+  "Pacific/Honolulu": [21.3, -157.8],
 };
 
 function coordinatesForTimezone(timezone?: string): [number, number] {
@@ -137,11 +167,11 @@ function coordinatesForTimezone(timezone?: string): [number, number] {
 }
 
 const initialMembers: Member[] = [
-  { id: "m1", name: "Amanda", role: "Designated Support Engineer", timezone: "America/Los_Angeles", quarterlyHours: { [currentQuarter]: 82 } },
-  { id: "m2", name: "Julie", role: "Designated Support Engineer", timezone: "America/Los_Angeles", quarterlyHours: { [currentQuarter]: 76 } },
-  { id: "m3", name: "Misti", role: "Designated Support Engineer", timezone: "America/Chicago", quarterlyHours: { [currentQuarter]: 88 } },
-  { id: "m4", name: "Sam", role: "Designated Support Engineer", timezone: "America/New_York", quarterlyHours: { [currentQuarter]: 64 } },
-  { id: "m5", name: "Darrell", role: "Designated Support Engineer", timezone: "Europe/London", quarterlyHours: { [currentQuarter]: 92 } },
+  { id: "m1", name: "Amanda", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: { [currentQuarter]: 82 } },
+  { id: "m2", name: "Julie", role: "Designated Support Engineer", state: "North Carolina", timezone: "America/New_York", quarterlyHours: { [currentQuarter]: 76 } },
+  { id: "m3", name: "Misti", role: "Designated Support Engineer", state: "Washington", timezone: "America/Los_Angeles", quarterlyHours: { [currentQuarter]: 88 } },
+  { id: "m4", name: "Sam", role: "Designated Support Engineer", state: "Oregon", timezone: "America/Los_Angeles", quarterlyHours: { [currentQuarter]: 64 } },
+  { id: "m5", name: "Nathan", role: "Designated Support Engineer", state: "New York", timezone: "America/New_York", quarterlyHours: { [currentQuarter]: 92 } },
 ];
 
 const initialCustomers: Customer[] = [
@@ -201,8 +231,8 @@ function matchCustomer(accountName: string, customers: Customer[]) {
   return ranked[0].customer;
 }
 
-function loadMembers() {
-  const saved = readSaved("capacity-members", initialMembers);
+function loadMembers(key = "capacity-members") {
+  const saved = readSaved(key, initialMembers);
   const existingIds = new Set(saved.map((member) => member.id));
   const migrated = saved.map((member) => {
     const starter = initialMembers.find((item) => item.id === member.id);
@@ -214,6 +244,7 @@ function loadMembers() {
       ...member,
       ...(starter ? { name: starter.name } : {}),
       role: "Designated Support Engineer",
+      state: member.state ?? starter?.state ?? "New York",
       timezone: member.timezone ?? starter?.timezone ?? "UTC",
       quarterlyHours,
     };
@@ -221,8 +252,8 @@ function loadMembers() {
   return [...migrated, ...initialMembers.filter((member) => !existingIds.has(member.id))];
 }
 
-function loadCustomers() {
-  const saved = readSaved("capacity-customers", initialCustomers);
+function loadCustomers(key = "capacity-customers") {
+  const saved = readSaved(key, initialCustomers);
   const existingIds = new Set(saved.map((customer) => customer.id));
   const migrated = saved.map((customer) => {
     const starter = initialCustomers.find((item) => item.id === customer.id);
@@ -259,7 +290,7 @@ function memberWorkloadPoints(member: Member, customers: Customer[], quarter: st
 function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string) {
   const grouped = new Map<string, { members: number; availablePoints: number; totalPoints: number }>();
   for (const member of members) {
-    const timezone = member.timezone ?? "UTC";
+    const timezone = timezoneForMember(member);
     const group = grouped.get(timezone) ?? { members: 0, availablePoints: 0, totalPoints: 0 };
     group.members++;
     group.totalPoints += 10;
@@ -331,8 +362,22 @@ function TimezonePicker({ id, value, onChange, required = true }: TimezonePicker
 export default function App() {
   const [members, setMembers] = useState<Member[]>(loadMembers);
   const [customers, setCustomers] = useState<Customer[]>(loadCustomers);
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(authConfigured);
+  const [accountDataReady, setAccountDataReady] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authPasswordConfirm, setAuthPasswordConfirm] = useState("");
+  const [authDriveChoice, setAuthDriveChoice] = useState<DriveProvider>("google");
+  const [connectedDrive, setConnectedDrive] = useState<DriveProvider | null>(null);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const [isSavingReportToDrive, setIsSavingReportToDrive] = useState(false);
   const [quarter, setQuarter] = useState(currentQuarter);
   const [newMember, setNewMember] = useState("");
+  const [newMemberState, setNewMemberState] = useState("");
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
@@ -356,12 +401,128 @@ export default function App() {
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
   const [alignmentType, setAlignmentType] = useState<AlignmentType>("permanent");
   const [coverageForMemberId, setCoverageForMemberId] = useState("");
-  const [selectedAlignmentPrograms, setSelectedAlignmentPrograms] = useState<string[]>([]);
-  const [backupCoverageTimezone, setBackupCoverageTimezone] = useState("");
   const mapContainerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => localStorage.setItem("capacity-members", JSON.stringify(members)), [members]);
-  useEffect(() => localStorage.setItem("capacity-customers", JSON.stringify(customers)), [customers]);
+  useEffect(() => {
+    if (!supabase) {
+      return;
+    }
+    let active = true;
+    const applySession = (session: Session | null) => {
+      if (!active) return;
+      if (session && localStorage.getItem("capacity-session-expired") === "true") {
+        setAuthSession(null);
+        setConnectedDrive(null);
+        setDriveAccessToken(null);
+        setAuthLoading(false);
+        return;
+      }
+      const startedAt = Number(localStorage.getItem("capacity-login-started-at") ?? 0);
+      if (session && startedAt && Date.now() - startedAt >= 8 * 60 * 60 * 1000) {
+        localStorage.removeItem("capacity-login-started-at");
+        localStorage.setItem("capacity-session-expired", "true");
+        setAuthMessage("Your 8-hour session expired. Please sign in again.");
+        void supabase?.auth.signOut({ scope: "local" });
+        setAuthSession(null);
+        setConnectedDrive(null);
+        setDriveAccessToken(null);
+        setAuthLoading(false);
+        return;
+      }
+      if (session && !startedAt) localStorage.setItem("capacity-login-started-at", String(Date.now()));
+      setAuthSession(session);
+      const metadata = session?.user.user_metadata ?? {};
+      const savedDrive = metadata.connected_drive as DriveProvider | undefined;
+      const preferredDrive = metadata.preferred_drive as DriveProvider | undefined;
+      setConnectedDrive(savedDrive === "google" || savedDrive === "onedrive" ? savedDrive : null);
+      if (preferredDrive === "google" || preferredDrive === "onedrive") setAuthDriveChoice(preferredDrive);
+      setDriveAccessToken((session as SessionWithProviderToken | null)?.provider_token ?? null);
+      setAuthLoading(false);
+    };
+    void supabase.auth.getSession().then(({ data }) => applySession(data.session));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session && localStorage.getItem("capacity-session-expired") !== "true" && !localStorage.getItem("capacity-login-started-at")) {
+        localStorage.setItem("capacity-login-started-at", String(Date.now()));
+      }
+      if (event === "SIGNED_OUT") localStorage.removeItem("capacity-login-started-at");
+      applySession(session);
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const userId = authSession?.user.id;
+    if (!userId) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const memberKey = `capacity-members:${userId}`;
+      const customerKey = `capacity-customers:${userId}`;
+      const legacyOwner = localStorage.getItem("capacity-data-owner");
+      if (!localStorage.getItem(memberKey) && !localStorage.getItem(customerKey) && !legacyOwner) {
+        setMembers(loadMembers());
+        setCustomers(loadCustomers());
+        localStorage.setItem("capacity-data-owner", userId);
+      } else {
+        setMembers(loadMembers(memberKey));
+        setCustomers(loadCustomers(customerKey));
+      }
+      setAccountDataReady(true);
+    });
+    return () => { active = false; };
+  }, [authSession?.user.id]);
+
+  useEffect(() => {
+    const userId = authSession?.user.id;
+    if (!userId || !accountDataReady) return;
+    localStorage.setItem(`capacity-members:${userId}`, JSON.stringify(members));
+  }, [members, authSession?.user.id, accountDataReady]);
+
+  useEffect(() => {
+    const userId = authSession?.user.id;
+    if (!userId || !accountDataReady) return;
+    localStorage.setItem(`capacity-customers:${userId}`, JSON.stringify(customers));
+  }, [customers, authSession?.user.id, accountDataReady]);
+
+  useEffect(() => {
+    if (!authSession || !supabase) return;
+    const startedAt = Number(localStorage.getItem("capacity-login-started-at") ?? Date.now());
+    const remaining = Math.max(0, 8 * 60 * 60 * 1000 - (Date.now() - startedAt));
+    const timeout = window.setTimeout(() => {
+      localStorage.removeItem("capacity-login-started-at");
+      localStorage.setItem("capacity-session-expired", "true");
+      setAuthMessage("Your 8-hour session expired. Please sign in again.");
+      void supabase?.auth.signOut({ scope: "local" });
+    }, remaining);
+    return () => window.clearTimeout(timeout);
+  }, [authSession]);
+
+  useEffect(() => {
+    if (!authSession || !supabase) return;
+    const pendingDrive = localStorage.getItem("capacity-pending-drive") as DriveProvider | null;
+    if (!pendingDrive) return;
+    const providerId = pendingDrive === "google" ? "google" : "azure";
+    const identityLinked = authSession.user.identities?.some((identity) => identity.provider === providerId);
+    if (!identityLinked) return;
+    let active = true;
+    void supabase.auth.updateUser({ data: { connected_drive: pendingDrive, preferred_drive: pendingDrive } }).then(({ error }) => {
+      if (!active) return;
+      if (error) {
+        setAuthMessage(error.message);
+        return;
+      }
+      localStorage.removeItem("capacity-pending-drive");
+      setConnectedDrive(pendingDrive);
+      setAuthDriveChoice(pendingDrive);
+      setDriveAccessToken((authSession as SessionWithProviderToken).provider_token ?? null);
+      setAuthMessage(`${pendingDrive === "google" ? "Google Drive" : "OneDrive"} connected.`);
+    });
+    return () => { active = false; };
+  }, [authSession]);
+
   useEffect(() => {
     if (!mapOpen || !mapContainerRef.current) return;
     const map = L.map(mapContainerRef.current, { worldCopyJump: true, minZoom: 0 });
@@ -371,10 +532,10 @@ export default function App() {
     }).addTo(map);
     const locations = new Map<string, number>();
     const markers = [
-      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.timezone ?? "UTC"}`, timezone: member.timezone, kind: "team" })),
+      ...members.map((member) => ({ name: member.name, detail: `Team member · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`, timezone: timezoneForMember(member), kind: "team" })),
       ...customers.map((customer) => {
         const owner = members.find((member) => member.id === customer.memberId);
-        const timezone = customer.backupCoverageTimezone ?? owner?.timezone ?? "UTC";
+        const timezone = customer.backupCoverageTimezone ?? (owner ? timezoneForMember(owner) : "UTC");
         return { name: customer.name, detail: `Customer · ${owner?.name ?? "Unassigned"} · ${timezone}`, timezone, kind: "customer" };
       }),
     ];
@@ -547,13 +708,10 @@ export default function App() {
 
   function confirmAlignment() {
     if (!pendingAlignment || (alignmentType === "temporary" && !coverageForMemberId)) return;
-    if (selectedAlignmentPrograms.includes("Backup Coverage") && !timeZones.includes(backupCoverageTimezone)) return;
     updateCustomer(pendingAlignment.customerId, {
       memberId: pendingAlignment.memberId,
       alignmentType,
       coverageForMemberId: alignmentType === "temporary" ? coverageForMemberId : undefined,
-      supportPrograms: selectedAlignmentPrograms,
-      backupCoverageTimezone: selectedAlignmentPrograms.includes("Backup Coverage") ? backupCoverageTimezone : undefined,
     }, "Customer alignment saved.");
     setPendingAlignment(null);
   }
@@ -584,6 +742,7 @@ export default function App() {
 
   function openAddMemberDialog() {
     setNewMember("");
+    setNewMemberState("");
     setNewMemberTimezone("");
     setActiveDialog("add-member");
   }
@@ -707,7 +866,7 @@ export default function App() {
       const reportEstimatedMin = Math.floor(reportAvailablePoints / 6);
       const reportEstimatedMax = Math.floor(reportAvailablePoints / 3);
       const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.timezone ?? "UTC"}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
+        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
       const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
@@ -739,7 +898,7 @@ export default function App() {
           <img src="${item.image}" alt="${escapeHtml(item.name)} team capacity tile">
         </section>`).join("");
           const timezoneRows = timezoneRowsSummary.map((item) => `<tr><td>${escapeHtml(item.timezone)}</td><td>${item.availablePoints.toFixed(1)} / ${item.totalPoints} pts</td><td>${item.percentage}%</td><td>${item.members}</td></tr>`).join("");
-          const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
+          const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: ${escapeHtml(authSession?.user.email ?? "")}</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
           const individualReports = targetStats.map((stats, index) => {
             const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter)[0];
             const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
@@ -747,7 +906,7 @@ export default function App() {
             const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
             const subject = `${stats.member.name} Capacity Report - ${quarter}`;
             const update = memberUpdates[index];
-            const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
+            const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: ${escapeHtml(authSession?.user.email ?? "")}</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
             const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:24px;background:#f7f6f8;font:14px/1.6 Arial,sans-serif">${memberEmailHtml}<img src="${memberImages[index].image}" alt="${escapeHtml(stats.member.name)} capacity tile" style="display:block;width:100%;max-width:720px;height:auto;margin:20px auto"></body></html>`;
             return { name: stats.member.name, subject, body: `${subject}\n\n${update}\n${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).\n${memberFlaggedNote}\n\nDownload the HTML report and attach it to the email.`, html, emailHtml: memberEmailHtml, image: memberImages[index].image };
           });
@@ -757,7 +916,7 @@ export default function App() {
         <body><main class="report"><h1>${escapeHtml(reportTitle)}</h1>
         ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
 <div class="members">${memberSections}</div></main></body></html>`;
-          setEmailReport({ subject: reportTitle, body, html, emailHtml, teamImage, memberImages, individualReports });
+          setEmailReport({ subject: reportTitle, recipientEmail: authSession?.user.email ?? "", body, html, emailHtml, teamImage, memberImages, individualReports });
       setActiveDialog("report");
       showFeedback("Email report generated with team and member images.");
     } catch {
@@ -790,11 +949,200 @@ export default function App() {
 
   function openEmailDraft() {
     if (!emailReport) return;
-    window.location.href = `mailto:?subject=${encodeURIComponent(emailReport.subject)}&body=${encodeURIComponent(emailReport.body)}`;
+    window.location.href = `mailto:${encodeURIComponent(emailReport.recipientEmail)}?subject=${encodeURIComponent(emailReport.subject)}&body=${encodeURIComponent(emailReport.body)}`;
   }
 
   function openIndividualEmailDraft(report: IndividualReport) {
-    window.location.href = `mailto:?subject=${encodeURIComponent(report.subject)}&body=${encodeURIComponent(report.body)}`;
+    window.location.href = `mailto:${encodeURIComponent(authSession?.user.email ?? "")}?subject=${encodeURIComponent(report.subject)}&body=${encodeURIComponent(report.body)}`;
+  }
+
+  async function connectDrive(provider: DriveProvider, sessionOverride?: Session | null) {
+    if (!supabase || (!authSession && !sessionOverride)) return;
+    setAuthBusy(true);
+    setAuthMessage("");
+    localStorage.setItem("capacity-pending-drive", provider);
+    const { data, error } = await supabase.auth.linkIdentity({
+      provider: provider === "google" ? "google" : "azure",
+      options: {
+        redirectTo: window.location.origin,
+        scopes: provider === "google" ? "https://www.googleapis.com/auth/drive.file" : "offline_access Files.ReadWrite.AppFolder User.Read",
+      },
+    });
+    if (error || !data.url) {
+      localStorage.removeItem("capacity-pending-drive");
+      setAuthBusy(false);
+      setAuthMessage(error?.message ?? "Could not start the secure drive connection.");
+      return;
+    }
+    window.location.assign(data.url);
+  }
+
+  async function uploadHtmlToDrive(fileName: string, html: string) {
+    if (!supabase || !connectedDrive) return;
+    setIsSavingReportToDrive(true);
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      const token = (data.session as SessionWithProviderToken | null)?.provider_token ?? driveAccessToken;
+      if (!token) {
+        setAuthMessage("Drive access expired. Reconnect your selected drive and retry.");
+        showFeedback("Reconnect your storage drive to save this report.");
+        return;
+      }
+      let response: Response;
+      if (connectedDrive === "google") {
+        const boundary = `team-capacity-${crypto.randomUUID()}`;
+        const metadata = JSON.stringify({ name: fileName, mimeType: "text/html" });
+        const payload = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${boundary}--`;
+        response = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+          body: payload,
+        });
+      } else {
+        response = await fetch(`https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodeURIComponent(fileName)}:/content`, {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/html" },
+          body: html,
+        });
+      }
+      if (!response.ok) throw new Error(`Drive upload failed (${response.status}).`);
+      showFeedback(`Report saved to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}.`);
+    } catch (error) {
+      showFeedback(error instanceof Error ? error.message : "Could not save the report to your drive.");
+    } finally {
+      setIsSavingReportToDrive(false);
+    }
+  }
+
+  function saveReportToDrive() {
+    if (emailReport) void uploadHtmlToDrive(`team-capacity-${quarter}-report.html`, emailReport.html);
+  }
+
+  function saveIndividualReportToDrive(report: IndividualReport) {
+    void uploadHtmlToDrive(`team-capacity-${report.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${quarter}.html`, report.html);
+  }
+
+  async function submitAuthForm() {
+    if (!supabase) return;
+    setAuthBusy(true);
+    setAuthMessage("");
+    try {
+      if (authMode === "signup") {
+        if (authPassword !== authPasswordConfirm) {
+          setAuthMessage("The passwords do not match.");
+          return;
+        }
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail,
+          password: authPassword,
+          options: { data: { preferred_drive: authDriveChoice } },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          setAuthMode("login");
+          setAuthMessage("Check your email to confirm the account, then sign in to connect your drive.");
+          return;
+        }
+        localStorage.removeItem("capacity-session-expired");
+        localStorage.setItem("capacity-login-started-at", String(Date.now()));
+        setAuthSession(data.session);
+        setDriveAccessToken((data.session as SessionWithProviderToken).provider_token ?? null);
+        await connectDrive(authDriveChoice, data.session);
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword });
+      if (error) throw error;
+      localStorage.removeItem("capacity-session-expired");
+      localStorage.setItem("capacity-login-started-at", String(Date.now()));
+      setAuthSession(data.session);
+      setConnectedDrive((data.user.user_metadata?.connected_drive as DriveProvider | undefined) ?? null);
+      setDriveAccessToken((data.session as SessionWithProviderToken | null)?.provider_token ?? null);
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Authentication failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    localStorage.removeItem("capacity-login-started-at");
+    setAuthSession(null);
+    setConnectedDrive(null);
+    setDriveAccessToken(null);
+    setAccountDataReady(false);
+    showFeedback("You have signed out.");
+  }
+
+  if (!authConfigured || !supabase) {
+    return (
+      <main className="auth-page">
+        <section className="auth-panel">
+          <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
+          <span className="eyebrow">SECURE WORKSPACE</span>
+          <h1>Team Capacity</h1>
+          <p>Authentication is not configured for this deployment. Add the Supabase project URL and public anon key to enable dashboard access.</p>
+          <code>VITE_SUPABASE_URL</code><code>VITE_SUPABASE_ANON_KEY</code>
+          <p className="field-hint">See the README for Supabase and drive OAuth setup. No password is stored by this app.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (authLoading) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Checking secure session…</div></main>;
+
+  if (!authSession) {
+    return (
+      <main className="auth-page">
+        <section className="auth-panel">
+          <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
+          <span className="eyebrow">SECURE WORKSPACE</span>
+          <h1>{authMode === "signup" ? "Create your account" : "Sign in to Team Capacity"}</h1>
+          <p>{authMode === "signup" ? "Create an account and choose its secure report storage drive." : "Sign in to access your team dashboard."}</p>
+          <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void submitAuthForm(); }}>
+            <label className="field-label" htmlFor="auth-email">Email</label>
+            <input id="auth-email" type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} />
+            <label className="field-label" htmlFor="auth-password">Password</label>
+            <input id="auth-password" type="password" autoComplete={authMode === "signup" ? "new-password" : "current-password"} minLength={8} required value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} />
+            {authMode === "signup" && (
+              <>
+                <label className="field-label" htmlFor="auth-password-confirm">Confirm password</label>
+                <input id="auth-password-confirm" type="password" autoComplete="new-password" minLength={8} required value={authPasswordConfirm} onChange={(event) => setAuthPasswordConfirm(event.target.value)} />
+                <label className="field-label" htmlFor="auth-drive">Secure storage drive</label>
+                <div className="select-shell"><select id="auth-drive" value={authDriveChoice} onChange={(event) => setAuthDriveChoice(event.target.value as DriveProvider)}><option value="google">Google Drive</option><option value="onedrive">OneDrive</option></select></div>
+                <p className="field-hint">You will authorize the selected drive after account creation. The dashboard stays locked until it is connected.</p>
+              </>
+            )}
+            {authMessage && <p className="auth-message" role="status">{authMessage}</p>}
+            <button type="submit" className="confirm-button" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "signup" ? "Create account" : "Sign in"}</button>
+          </form>
+          <button type="button" className="auth-switch" onClick={() => { setAuthMode(authMode === "signup" ? "login" : "signup"); setAuthMessage(""); }}>{authMode === "signup" ? "Already have an account? Sign in" : "New here? Create an account"}</button>
+        </section>
+      </main>
+    );
+  }
+
+  if (!accountDataReady) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Loading your dashboard…</div></main>;
+
+  if (!connectedDrive) {
+    return (
+      <main className="auth-page">
+        <section className="auth-panel">
+          <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
+          <span className="eyebrow">SECURE STORAGE</span>
+          <h1>Connect your report drive</h1>
+          <p>Signed in as <b>{authSession.user.email}</b>. Connect a drive to access the dashboard and save reports.</p>
+          <label className="field-label" htmlFor="connect-drive-choice">Storage drive</label>
+          <div className="select-shell"><select id="connect-drive-choice" value={authDriveChoice} onChange={(event) => setAuthDriveChoice(event.target.value as DriveProvider)}><option value="google">Google Drive</option><option value="onedrive">OneDrive</option></select></div>
+          {authMessage && <p className="auth-message" role="status">{authMessage}</p>}
+          <button type="button" className="confirm-button" disabled={authBusy} onClick={() => void connectDrive(authDriveChoice)}>{authBusy ? "Connecting…" : `Connect ${authDriveChoice === "google" ? "Google Drive" : "OneDrive"}`}</button>
+          <button type="button" className="auth-switch" onClick={() => void signOut()}>Sign out</button>
+        </section>
+      </main>
+    );
   }
 
   return (
@@ -830,6 +1178,7 @@ export default function App() {
               {quarters.map((item) => <option key={item}>{item}</option>)}
             </select>
           </div>
+          <div className="auth-session-strip"><span>{authSession.user.email} · {connectedDrive === "google" ? "Google Drive" : "OneDrive"}</span>{!driveAccessToken && <button type="button" className="auth-logout" onClick={() => void connectDrive(connectedDrive)}>Reconnect drive</button>}<button type="button" className="auth-logout" onClick={() => void signOut()}>Sign out</button></div>
         </div>
       </header>
 
@@ -896,7 +1245,7 @@ export default function App() {
               <div className="member-info">
                 <h3>{member.name}</h3>
                 <span>{member.role}</span>
-                <span className="member-timezone">{member.timezone ?? "UTC"}</span>
+                <span className="member-timezone">{member.state ?? "State unknown"} · {timezoneForMember(member)}</span>
               </div>
               <span className="customer-count">{assigned.length.toString().padStart(2, "0")}</span>
               <button
@@ -1027,9 +1376,6 @@ export default function App() {
                     if (event.target.value) {
                       setAlignmentType("permanent");
                       setCoverageForMemberId("");
-                      const customer = customers.find((item) => item.id === event.target.value);
-                      setSelectedAlignmentPrograms(customer?.supportPrograms ?? []);
-                      setBackupCoverageTimezone(customer?.backupCoverageTimezone ?? "");
                       setPendingAlignment({ customerId: event.target.value, memberId: member.id });
                     }
                   }}
@@ -1094,9 +1440,9 @@ export default function App() {
         <div className="modal-backdrop">
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-member-title" onSubmit={(event) => {
             event.preventDefault();
-            if (!newMember.trim() || !timeZones.includes(newMemberTimezone)) return;
+            if (!newMember.trim() || !usStates.includes(newMemberState) || !timeZones.includes(newMemberTimezone)) return;
             setMembers((all) => [{
-              id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", timezone: newMemberTimezone,
+              id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", state: newMemberState, timezone: newMemberTimezone,
               quarterlyHours: { [quarter]: 0 },
             }, ...all]);
             setActiveDialog(null);
@@ -1107,6 +1453,11 @@ export default function App() {
             <p className="modal-description">New members appear at the top of the team board.</p>
             <label className="field-label" htmlFor="new-member-name">Name</label>
             <input id="new-member-name" required value={newMember} onChange={(event) => setNewMember(event.target.value)} />
+            <label className="field-label" htmlFor="new-member-state">State</label>
+            <div className="select-shell"><select id="new-member-state" required value={newMemberState} onChange={(event) => setNewMemberState(event.target.value)}>
+              <option value="">Choose a state…</option>
+              {usStates.map((state) => <option key={state} value={state}>{state}</option>)}
+            </select></div>
             <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add member</button></div>
           </form>
@@ -1191,7 +1542,7 @@ export default function App() {
                   <h3>{report.name}</h3>
                   <p className="individual-report-summary">{report.body.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>
                   <img className="individual-report-image" src={report.image} alt={`${report.name} dashboard tile`} />
-                  <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => openIndividualEmailDraft(report)}>Open draft</button><button type="button" className="confirm-button" onClick={() => downloadIndividualReport(report)}>Download {report.name}</button></div>
+                  <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => openIndividualEmailDraft(report)}>Open draft</button><button type="button" className="confirm-button" onClick={() => downloadIndividualReport(report)}>Download {report.name}</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive} onClick={() => saveIndividualReportToDrive(report)}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
                 </section>
               ))}</div>
             ) : (
@@ -1199,7 +1550,7 @@ export default function App() {
             )}
             {emailReport.teamImage && <img className="report-team-image" src={emailReport.teamImage} alt="Consolidated team capacity dashboard" />}
             {reportScope !== "several" && <div className="report-member-previews">{emailReport.memberImages.map((item) => <figure key={item.name}><img src={item.image} alt={`${item.name} dashboard tile`} /><figcaption>{item.name}</figcaption></figure>)}</div>}
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Open email draft</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Email {emailReport.recipientEmail}</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive} onClick={saveReportToDrive}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
           </section>
         </div>
       )}
@@ -1210,7 +1561,7 @@ export default function App() {
             <span className="eyebrow">DASHBOARD DIRECTORY</span>
             <h2 id="list-title">{listDialog === "members" ? "Team members" : "Customers"} <small>({listDialog === "members" ? members.length : customers.length})</small></h2>
             <ul>{listDialog === "members"
-              ? members.map((member) => <li key={member.id}><span><b>{member.name}</b><small>{member.role} · {member.timezone ?? "UTC"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+              ? members.map((member) => <li key={member.id}><span><b>{member.name}</b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>)
               : customers.map((customer) => <li key={customer.id}><span><b>{customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}{customer.flagged ? " · Flagged red" : ""}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
@@ -1261,26 +1612,6 @@ export default function App() {
               <label><input type="radio" name="alignment-type" value="permanent" checked={alignmentType === "permanent"} onChange={() => setAlignmentType("permanent")} /> Permanent</label>
               <label><input type="radio" name="alignment-type" value="temporary" checked={alignmentType === "temporary"} onChange={() => setAlignmentType("temporary")} /> Temporary Coverage</label>
             </fieldset>
-            <fieldset className="program-options alignment-program-options">
-              <legend>Support designations <span>Check all that apply</span></legend>
-              {alignmentPrograms.map((program) => (
-                <label key={program}>
-                  <input
-                    type="checkbox"
-                    checked={selectedAlignmentPrograms.includes(program)}
-                    onChange={(event) => setSelectedAlignmentPrograms((selected) => event.target.checked
-                      ? [...selected, program]
-                      : selected.filter((item) => item !== program))}
-                  />
-                  {program}
-                </label>
-              ))}
-            </fieldset>
-            {selectedAlignmentPrograms.includes("Backup Coverage") && (
-              <div className="coverage-field">
-                <TimezonePicker id="backup-coverage-timezone" value={backupCoverageTimezone} onChange={setBackupCoverageTimezone} />
-              </div>
-            )}
             {alignmentType === "temporary" && (
               <div className="coverage-field">
                 <label className="field-label" htmlFor="coverage-for">Coverage is for</label>
@@ -1300,7 +1631,7 @@ export default function App() {
               <button
                 type="button"
                 className="confirm-button"
-                disabled={(alignmentType === "temporary" && !coverageForMemberId) || (selectedAlignmentPrograms.includes("Backup Coverage") && !timeZones.includes(backupCoverageTimezone))}
+                disabled={alignmentType === "temporary" && !coverageForMemberId}
                 onClick={confirmAlignment}
               >Confirm alignment</button>
             </div>

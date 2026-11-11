@@ -1,6 +1,6 @@
 # Team Capacity Planner
 
-Quarterly dashboard for team capacity, customer workload, support coverage, and reports. Data is saved in this browser's local storage.
+Quarterly dashboard for team capacity, customer workload, support coverage, and reports. Email/password access is handled by Supabase; dashboard data is kept in account-scoped browser storage and reports can be saved to the connected drive.
 
 ## Dashboard
 
@@ -8,16 +8,33 @@ Quarterly dashboard for team capacity, customer workload, support coverage, and 
 - Member workload is ticket points + temperature + 1 point when quarterly session hours exceed 50. Each member has 10 capacity points.
 - Session hours come from CSV or manual entry. The 0–100 bar is read-only and marks the 80-hour KPI.
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Manual entry accepts a ticket count.
-- The map labels available points and percentage for each member timezone; customer pins use their owner's or backup timezone. Close it or click outside to return.
+- The map labels available points and percentage for each timezone. Member states determine their timezone; customer pins use their owner's or backup timezone. Close it or click outside to return.
+- Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state.
 - Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
-- Reports can cover the full team, one member, or several separate member reports. Each selected member report can be downloaded or opened as an email draft; the team report also includes the consolidated screenshot. Formatted emails include timezone capacity and flagged-customer notes.
+- Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
+- Login expires after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
 - Customer and member lists open from the summary totals. Delete actions require typing `delete`.
+
+## Secure access setup
+
+1. Create a Supabase project and enable email/password authentication.
+2. In Supabase, enable Google and Azure OAuth providers and configure their OAuth client credentials. Configure Google Drive with the `drive.file` scope and Microsoft Graph with `Files.ReadWrite.AppFolder` and `User.Read` delegated scopes.
+3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Add the deployed app URL to Supabase's allowed redirect URLs and set the same environment variables in the hosting provider.
+4. Run `npm run dev`. New users choose a drive and authorize it before entering the dashboard. Email confirmation may be required by the Supabase project settings.
+
+Google Drive reports are created in the user's Drive. OneDrive reports are saved in the app folder. Customer/team records remain in browser storage, separated by signed-in account; they are not automatically uploaded to the drive.
 
 ## Screenshots
 
+![Secure email/password login](public/secure-login.png)
+
+![Account creation with OneDrive or Google Drive choice](public/account-signup.png)
+
+![Connect the signed-in account to a report storage drive](public/storage-drive-connect.png)
+
 ![Dashboard overview](public/planner-overview.png)
 
-![Available capacity percentage, map button, summary totals, and action buttons](public/capacity-forecast.png)
+![Available capacity percentage, map button, and quarter selection](public/capacity-forecast.png)
 
 ![Global map with timezone capacity labels](public/global-map.png)
 

@@ -12,6 +12,23 @@
   text-align: left;
 }
 
+.auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f3f1f5; color: var(--ink, #17151b); }
+.auth-panel { width: min(440px, 100%); padding: 30px; border: 1px solid #e3dfe7; border-radius: 5px; background: #fff; box-shadow: 0 18px 50px rgba(28,20,37,.12); }
+.auth-panel .brand-mark { margin-bottom: 20px; border-color: #ded5e9; background: #211b2b; }
+.auth-panel .eyebrow { color: #76549b; }
+.auth-panel h1 { margin: 6px 0 8px; color: #17151b; font-size: 25px; }
+.auth-panel > p { margin: 0 0 16px; color: #716d78; font-size: 12px; line-height: 1.5; }
+.auth-panel > code { display: block; margin-top: 6px; }
+.auth-form { display: flex; flex-direction: column; }
+.auth-form > input { width: 100%; height: 38px; padding: 8px 10px; border: 1px solid #d9d6de; border-radius: 3px; background: #fff; color: #17151b; font: inherit; font-size: 13px; }
+.auth-form .confirm-button { min-height: 40px; margin-top: 16px; }
+.auth-switch { width: 100%; margin-top: 14px; padding: 8px; border: 0; background: transparent; color: #4a2d70; font: inherit; font-size: 11px; cursor: pointer; }
+.auth-message { padding: 9px 10px; border: 1px solid #e5c777; background: #fff7da; color: #634d13; font-size: 11px; line-height: 1.45; }
+.auth-loading { display: flex; align-items: center; gap: 10px; color: #4a2d70; font-size: 13px; }
+.auth-loading .report-spinner { width: 18px; height: 18px; }
+.auth-session-strip { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; color: #c2bec8; font-size: 9px; }
+.auth-logout { padding: 4px 7px; border: 1px solid #4a4550; border-radius: 3px; background: #25222a; color: #fff; font: inherit; font-size: 9px; cursor: pointer; }
+
 .app-header { display: grid; grid-template-columns: 54px minmax(0, 1fr) minmax(0, 280px) minmax(0, 290px); align-items: center; gap: 18px; padding: 24px 28px; background: #17151b; color: #fff; }
 .brand-mark { width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid #8a71a9; }
 .brand-mark img { width: 38px; height: 38px; object-fit: contain; }
@@ -64,8 +81,8 @@
 .section-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 0 0 13px; }
 .section-heading h2, .management-panel h2 { margin: 4px 0 0; color: var(--ink); font-size: 19px; line-height: 1.2; letter-spacing: 0; }
 .section-note { color: var(--muted); font-size: 11px; }
-.member-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 13px; align-items: start; }
-.member-card { min-width: 0; padding: 17px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.member-grid { column-width: 350px; column-gap: 13px; }
+.member-card { display: inline-block; width: 100%; min-width: 0; margin: 0 0 13px; padding: 17px; border: 1px solid var(--line); border-radius: 4px; background: #fff; vertical-align: top; break-inside: avoid; }
 .member-heading { display: flex; align-items: center; gap: 11px; }
 .member-profile { flex: 0 0 76px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .available-percent { font-size: 9px; font-weight: 700; white-space: nowrap; }
@@ -168,6 +185,8 @@
 .action-modal > input[type="text"], .action-modal > input[type="number"], .action-modal > textarea { width: 100%; min-height: 36px; padding: 7px 9px; border: 1px solid #d9d6de; border-radius: 3px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; resize: vertical; }
 .report-modal { width: min(880px, 100%); }
 .report-options-modal { width: min(560px, 100%); }
+.drive-save-button { min-height: 36px; padding: 0 11px; border: 1px solid #4d765f; border-radius: 3px; background: #e7f2eb; color: #285543; font: inherit; font-size: 10px; font-weight: 650; cursor: pointer; }
+.drive-save-button:disabled { opacity: .65; cursor: wait; }
 .report-scope-options, .report-member-checklist { display: grid; gap: 10px; margin: 0; padding: 13px; border: 1px solid var(--line); }
 .report-scope-options legend, .report-member-checklist legend { padding: 0 6px; color: #37333d; font-size: 11px; font-weight: 700; }
 .report-scope-options legend, .report-member-checklist legend { pointer-events: none; }
@@ -262,7 +281,7 @@
   .summary-item { min-height: 69px; padding: 10px; }
   .summary-item strong { font-size: 17px; }
   .summary-item:last-child strong { font-size: 14px; }
-  .member-grid { grid-template-columns: minmax(0, 1fr); }
+  .member-grid { columns: 1; }
   .management-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
