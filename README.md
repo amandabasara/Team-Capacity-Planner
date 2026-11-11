@@ -5,7 +5,7 @@ Capacity planning tool for team members designated to specific customers for a p
 ## Dashboard
 
 - Available points and percentage appear in the banner. The customer estimate assumes 3–6 workload points per customer.
-- Member workload is ticket points + temperature + 1 point when quarterly session hours exceed 50. Each member has 10 capacity points.
+- Per-member quarterly workload is customer ticket points + temperature points + session-hours points. Ticket counts below 10 are 1 point, 10–19 are 2, 20–30 are 3, and above 30 are 4. Each customer adds its temperature score; members add 1 session-hours point when the quarter exceeds 50 hours. Each member has 10 capacity points.
 - Session hours come from CSV or manual entry. The static 0–100 bar marks the 80-hour KPI; Capacity Used and opened tickets use matching measurement scales.
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Add a `Date`, `Created Date`, `Opened Date`, or `Month` column to populate the monthly ticket chart; manual entry updates the quarter total only.
 - The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. The timezone search uses the global IANA list; close the map or click outside to return.

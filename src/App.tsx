@@ -314,10 +314,11 @@ function ticketPoints(tickets: number) {
 }
 
 function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string) {
-  const sessionHourPoint = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0;
-  return customers
-    .filter((customer) => customer.memberId === member.id)
-    .reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0) + customer.temperature, sessionHourPoint);
+  const assignedCustomers = customers.filter((customer) => customer.memberId === member.id);
+  const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0), 0);
+  const temperaturePoints = assignedCustomers.reduce((sum, customer) => sum + customer.temperature, 0);
+  const sessionHoursPoints = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0;
+  return ticketWorkloadPoints + temperaturePoints + sessionHoursPoints;
 }
 
 function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string) {
