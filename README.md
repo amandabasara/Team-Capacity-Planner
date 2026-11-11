@@ -1,6 +1,6 @@
 # Team Capacity Planner
 
-Quarterly dashboard for team capacity, customer workload, support coverage, and reports. Email/password access is handled by Supabase; dashboard data is kept in account-scoped browser storage and reports can be saved to the connected drive.
+Quarterly dashboard for team capacity, customer workload, support coverage, and reports. Login is disabled by default; dashboard data is stored in this browser.
 
 ## Dashboard
 
@@ -12,10 +12,12 @@ Quarterly dashboard for team capacity, customer workload, support coverage, and 
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state.
 - Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
-- Login expires after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
+- When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
 - Customer and member lists open from the summary totals. Delete actions require typing `delete`.
 
-## Secure access setup
+## Optional secure access
+
+Authentication is disabled by default. To enable it, set `VITE_AUTH_ENABLED=true` as well as the Supabase variables below.
 
 1. Create a Supabase project and enable email/password authentication.
 2. In Supabase, enable Google and Azure OAuth providers and configure their OAuth client credentials. Configure Google Drive with the `drive.file` scope and Microsoft Graph with `Files.ReadWrite.AppFolder` and `User.Read` delegated scopes.

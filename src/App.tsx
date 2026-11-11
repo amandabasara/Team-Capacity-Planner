@@ -60,6 +60,7 @@ type ReportSnapshot = {
 };
 
 const now = new Date();
+const authenticationRequired = import.meta.env.VITE_AUTH_ENABLED === "true";
 const currentQuarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
 const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
@@ -360,11 +361,12 @@ function TimezonePicker({ id, value, onChange, required = true }: TimezonePicker
 }
 
 export default function App() {
-  const [members, setMembers] = useState<Member[]>(loadMembers);
-  const [customers, setCustomers] = useState<Customer[]>(loadCustomers);
+  const [legacyDataOwnerId] = useState(() => localStorage.getItem("capacity-data-owner"));
+  const [members, setMembers] = useState<Member[]>(() => !authenticationRequired && legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
+  const [customers, setCustomers] = useState<Customer[]>(() => !authenticationRequired && legacyDataOwnerId ? loadCustomers(`capacity-customers:${legacyDataOwnerId}`) : loadCustomers());
   const [authSession, setAuthSession] = useState<Session | null>(null);
-  const [authLoading, setAuthLoading] = useState(authConfigured);
-  const [accountDataReady, setAccountDataReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(authenticationRequired && authConfigured);
+  const [accountDataReady, setAccountDataReady] = useState(!authenticationRequired);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -404,7 +406,7 @@ export default function App() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!supabase) {
+    if (!authenticationRequired || !supabase) {
       return;
     }
     let active = true;
@@ -454,6 +456,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!authenticationRequired) return;
     const userId = authSession?.user.id;
     if (!userId) return;
     let active = true;
@@ -476,19 +479,19 @@ export default function App() {
   }, [authSession?.user.id]);
 
   useEffect(() => {
-    const userId = authSession?.user.id;
-    if (!userId || !accountDataReady) return;
-    localStorage.setItem(`capacity-members:${userId}`, JSON.stringify(members));
-  }, [members, authSession?.user.id, accountDataReady]);
+    if (!accountDataReady) return;
+    const userId = authenticationRequired ? authSession?.user.id : legacyDataOwnerId;
+    localStorage.setItem(userId ? `capacity-members:${userId}` : "capacity-members", JSON.stringify(members));
+  }, [members, authSession?.user.id, accountDataReady, legacyDataOwnerId]);
 
   useEffect(() => {
-    const userId = authSession?.user.id;
-    if (!userId || !accountDataReady) return;
-    localStorage.setItem(`capacity-customers:${userId}`, JSON.stringify(customers));
-  }, [customers, authSession?.user.id, accountDataReady]);
+    if (!accountDataReady) return;
+    const userId = authenticationRequired ? authSession?.user.id : legacyDataOwnerId;
+    localStorage.setItem(userId ? `capacity-customers:${userId}` : "capacity-customers", JSON.stringify(customers));
+  }, [customers, authSession?.user.id, accountDataReady, legacyDataOwnerId]);
 
   useEffect(() => {
-    if (!authSession || !supabase) return;
+    if (!authenticationRequired || !authSession || !supabase) return;
     const startedAt = Number(localStorage.getItem("capacity-login-started-at") ?? Date.now());
     const remaining = Math.max(0, 8 * 60 * 60 * 1000 - (Date.now() - startedAt));
     const timeout = window.setTimeout(() => {
@@ -501,7 +504,7 @@ export default function App() {
   }, [authSession]);
 
   useEffect(() => {
-    if (!authSession || !supabase) return;
+    if (!authenticationRequired || !authSession || !supabase) return;
     const pendingDrive = localStorage.getItem("capacity-pending-drive") as DriveProvider | null;
     if (!pendingDrive) return;
     const providerId = pendingDrive === "google" ? "google" : "azure";
@@ -1077,7 +1080,7 @@ export default function App() {
     showFeedback("You have signed out.");
   }
 
-  if (!authConfigured || !supabase) {
+  if (authenticationRequired && (!authConfigured || !supabase)) {
     return (
       <main className="auth-page">
         <section className="auth-panel">
@@ -1092,9 +1095,9 @@ export default function App() {
     );
   }
 
-  if (authLoading) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Checking secure session…</div></main>;
+  if (authenticationRequired && authLoading) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Checking secure session…</div></main>;
 
-  if (!authSession) {
+  if (authenticationRequired && !authSession) {
     return (
       <main className="auth-page">
         <section className="auth-panel">
@@ -1125,16 +1128,16 @@ export default function App() {
     );
   }
 
-  if (!accountDataReady) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Loading your dashboard…</div></main>;
+  if (authenticationRequired && !accountDataReady) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Loading your dashboard…</div></main>;
 
-  if (!connectedDrive) {
+  if (authenticationRequired && !connectedDrive) {
     return (
       <main className="auth-page">
         <section className="auth-panel">
           <div className="brand-mark"><img src="/capacity-scale.svg" alt="" /></div>
           <span className="eyebrow">SECURE STORAGE</span>
           <h1>Connect your report drive</h1>
-          <p>Signed in as <b>{authSession.user.email}</b>. Connect a drive to access the dashboard and save reports.</p>
+          <p>Signed in as <b>{authSession?.user.email ?? ""}</b>. Connect a drive to access the dashboard and save reports.</p>
           <label className="field-label" htmlFor="connect-drive-choice">Storage drive</label>
           <div className="select-shell"><select id="connect-drive-choice" value={authDriveChoice} onChange={(event) => setAuthDriveChoice(event.target.value as DriveProvider)}><option value="google">Google Drive</option><option value="onedrive">OneDrive</option></select></div>
           {authMessage && <p className="auth-message" role="status">{authMessage}</p>}
@@ -1178,7 +1181,7 @@ export default function App() {
               {quarters.map((item) => <option key={item}>{item}</option>)}
             </select>
           </div>
-          <div className="auth-session-strip"><span>{authSession.user.email} · {connectedDrive === "google" ? "Google Drive" : "OneDrive"}</span>{!driveAccessToken && <button type="button" className="auth-logout" onClick={() => void connectDrive(connectedDrive)}>Reconnect drive</button>}<button type="button" className="auth-logout" onClick={() => void signOut()}>Sign out</button></div>
+          {authenticationRequired && authSession && connectedDrive && <div className="auth-session-strip"><span>{authSession.user.email} · {connectedDrive === "google" ? "Google Drive" : "OneDrive"}</span>{!driveAccessToken && <button type="button" className="auth-logout" onClick={() => void connectDrive(connectedDrive)}>Reconnect drive</button>}<button type="button" className="auth-logout" onClick={() => void signOut()}>Sign out</button></div>}
         </div>
       </header>
 
