@@ -89,20 +89,20 @@
 .section-note { color: var(--muted); font-size: 11px; }
 .member-grid { column-width: 350px; column-gap: 13px; }
 .member-card { display: inline-block; width: 100%; min-width: 0; margin: 0 0 13px; padding: 17px; border: 1px solid var(--line); border-radius: 4px; background: #fff; vertical-align: top; break-inside: avoid; }
-.member-heading { display: flex; align-items: center; gap: 11px; }
-.member-profile { flex: 0 0 76px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.available-percent { font-size: 9px; font-weight: 700; white-space: nowrap; }
-.available-percent-low { color: #b6383a; }
-.available-percent-good { color: #287c64; }
+.member-heading { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto 28px; align-items: center; gap: 8px; padding: 10px 10px 10px 8px; border-left: 3px solid #76549b; background: #f5f2f8; }
+.member-profile { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.available-percent { padding: 3px 4px; border-radius: 3px; font-size: 9px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.available-percent-low { background: #fbe8e6; color: #9c2e2e; }
+.available-percent-good { background: #e3f2e9; color: #256146; }
 .member-avatar { width: 42px; height: 42px; flex: 0 0 42px; display: grid; place-items: center; overflow: hidden; border: 1px solid rgba(74,45,112,.24); border-radius: 50%; background-color: var(--purple-wash); background-repeat: no-repeat; background-size: 100% 100%; color: var(--purple-dark); font-size: 13px; font-weight: 700; }
-.member-info { flex: 1; min-width: 0; }
-.member-info h3 { margin: 0 0 3px; font-size: 15px; font-weight: 650; }
+.member-info { min-width: 0; overflow-wrap: anywhere; }
+.member-info h3 { margin: 0 0 3px; color: var(--ink); font-size: 15px; line-height: 1.2; font-weight: 650; }
 .member-info > span, .customer-subtitle { color: var(--muted); font-size: 11px; }
 .member-info .member-timezone { display: block; margin-top: 2px; font-size: 9px; }
-.customer-count { align-self: flex-start; color: #8a8590; font-size: 11px; font-variant-numeric: tabular-nums; }
+.customer-count { padding: 4px 5px; border: 1px solid #e1d9e8; border-radius: 3px; background: #fff; color: #5d4b6d; font-size: 11px; font-variant-numeric: tabular-nums; }
 .icon-button { width: 28px; height: 28px; display: inline-grid; flex: 0 0 28px; place-items: center; padding: 5px; border: 1px solid #e4e0e8; border-radius: 4px; background: #fff; cursor: pointer; }
 .icon-button img { width: 15px; height: 15px; }
-.delete-icon-button { margin-left: -5px; }
+.delete-icon-button { margin-left: 0; }
 .capacity-summary { display: flex; justify-content: space-between; gap: 10px; margin: 17px 0 8px; }
 .capacity-summary > div { display: flex; flex-direction: column; gap: 3px; }
 .capacity-summary span { color: var(--muted); font-size: 10px; }
