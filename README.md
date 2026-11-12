@@ -14,7 +14,7 @@ Capacity planning tool for team members designated to specific customers for a p
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state and choose from Eastern, Central, Mountain, Pacific, Alaska, and Hawaii timezones, in that order.
 - Click the dashboard mark to upload a custom icon. Images are center-cropped to a square and saved for the current browser account.
 - New team-member timezones are Eastern, Central, Mountain, Pacific, Alaska, and Hawaii, in westward order. Click the dashboard mark to upload a custom square-cropped icon; it is saved with the current account in this browser.
-- Customer creation accepts an optional image upload (up to 2 MB) and falls back to initials.
+- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member state determines map timezone.
 - Customer and member lists open from the summary totals. Delete actions require typing `delete`.

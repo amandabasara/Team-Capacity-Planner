@@ -26,6 +26,7 @@ type Customer = {
   memberId: string;
   temperature: number;
   tickets: Record<string, number>;
+  renewalDate?: string;
   ticketMonths?: Record<string, number>;
   alignmentType?: AlignmentType;
   coverageForMemberId?: string;
@@ -313,6 +314,15 @@ function ticketPoints(tickets: number) {
   return 4;
 }
 
+function renewalApproaching(renewalDate?: string) {
+  if (!renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(renewalDate)) return false;
+  const today = new Date();
+  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const renewalUtc = Date.parse(`${renewalDate}T00:00:00Z`);
+  const daysUntilRenewal = (renewalUtc - todayUtc) / 86400000;
+  return daysUntilRenewal >= 0 && daysUntilRenewal < 90;
+}
+
 function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string) {
   const assignedCustomers = customers.filter((customer) => customer.memberId === member.id);
   const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0), 0);
@@ -408,6 +418,7 @@ export default function App() {
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
   const [newCustomerImage, setNewCustomerImage] = useState("");
+  const [newCustomerRenewalDate, setNewCustomerRenewalDate] = useState("");
   const [movingCustomerId, setMovingCustomerId] = useState("");
   const [moveToMemberId, setMoveToMemberId] = useState("");
   const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
@@ -821,6 +832,7 @@ export default function App() {
     setNewCustomer("");
     setNewCustomerPrograms([]);
     setNewCustomerImage("");
+    setNewCustomerRenewalDate("");
     setActiveDialog("add-customer");
   }
 
@@ -1432,7 +1444,10 @@ export default function App() {
                       ><img src="/flag.svg" alt="" /></button>
                     </div>
                     <div className="customer-identity">
-                      <span className="customer-name">{customer.name}</span>
+                      <div className="customer-name-row">
+                        <span className="customer-name">{customer.name}</span>
+                        {renewalApproaching(customer.renewalDate) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
+                      </div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
@@ -1597,6 +1612,7 @@ export default function App() {
             setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
               memberId: "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
+              renewalDate: newCustomerRenewalDate || undefined,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
@@ -1604,15 +1620,22 @@ export default function App() {
           }}>
             <span className="eyebrow">PORTFOLIO</span>
             <h2 id="add-customer-title">Add customer</h2>
-            <label className="field-label" htmlFor="new-customer-name">Customer name</label>
-            <input id="new-customer-name" required value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} />
-            <label className="customer-image-picker" title="Click the customer image circle to upload or change the image">
-              <input type="file" accept="image/*" aria-label="Upload customer image" onChange={(event) => { void uploadCustomerImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
-              <span className="customer-image-preview">
-                {newCustomerImage ? <img src={newCustomerImage} alt="Customer preview" /> : <span>{initials(newCustomer.trim() || "Customer")}</span>}
-                <span className="customer-image-overlay">{newCustomerImage ? "Change" : "Upload"}</span>
-              </span>
-            </label>
+            <div className="customer-create-details">
+              <label className="customer-image-picker" title="Upload or change customer photo">
+                <input type="file" accept="image/*" aria-label="Upload customer image" onChange={(event) => { void uploadCustomerImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+                <span className="customer-image-preview">
+                  {newCustomerImage ? <img src={newCustomerImage} alt="Customer preview" /> : <span>{initials(newCustomer.trim() || "Customer")}</span>}
+                  <span className="customer-image-overlay">{newCustomerImage ? "Change" : "Upload"}</span>
+                </span>
+                <span className="customer-image-caption">Photo (optional)</span>
+              </label>
+              <div className="customer-create-name">
+                <label className="field-label" htmlFor="new-customer-name">Customer name</label>
+                <input id="new-customer-name" required value={newCustomer} onChange={(event) => setNewCustomer(event.target.value)} />
+              </div>
+            </div>
+            <label className="field-label" htmlFor="new-customer-renewal">Renewal date (optional)</label>
+            <input id="new-customer-renewal" type="date" value={newCustomerRenewalDate} onChange={(event) => setNewCustomerRenewalDate(event.target.value)} />
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
@@ -1687,7 +1710,8 @@ export default function App() {
               ? members.map((member) => {
                 const used = memberWorkloadPoints(member, customers, quarter);
                 const available = Math.max(0, Math.round((1 - used / 10) * 100));
-                return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>;
+                const customerCount = customers.filter((customer) => customer.memberId === member.id).length;
+                return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>;
               })
               : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
             }</ul>
