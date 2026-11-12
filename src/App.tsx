@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
 import { toPng } from "html-to-image";
-import alignmentHubMark from "./assets/hero.png";
+import { ChartNoAxesCombined, Pencil, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Session } from "@supabase/supabase-js";
@@ -141,7 +141,7 @@ const stateTimezones: Record<string, string> = {
 };
 
 function timezoneForMember(member: Member) {
-  return stateTimezones[member.state ?? ""] ?? member.timezone ?? "UTC";
+  return member.timezone ?? stateTimezones[member.state ?? ""] ?? "UTC";
 }
 
 const timezoneCoordinates: Record<string, [number, number]> = {
@@ -275,10 +275,9 @@ function loadMembers(key = "capacity-members") {
     ]));
     return {
       ...member,
-      ...(starter ? { name: starter.name } : {}),
       role: "Designated Support Engineer",
       state: member.state ?? starter?.state ?? "New York",
-      timezone: member.timezone ?? starter?.timezone ?? "UTC",
+      timezone: member.timezone ?? starter?.timezone ?? stateTimezones[member.state ?? ""] ?? "UTC",
       quarterlyHours,
     };
   });
@@ -291,7 +290,7 @@ function loadCustomers(key = "capacity-customers") {
   const migrated = saved.map((customer) => {
     const starter = initialCustomers.find((item) => item.id === customer.id);
     return starter
-      ? { ...customer, name: starter.name, image: customer.image || starter.image }
+      ? { ...customer, image: customer.image || starter.image }
       : customer;
   });
   return [...migrated, ...initialCustomers.filter((customer) => !existingIds.has(customer.id))];
@@ -381,6 +380,7 @@ function TimezonePicker({ id, value, onChange, required = true }: TimezonePicker
       <div className="select-shell">
         <select id={id} value={value} required={required} onChange={(event) => onChange(event.target.value)}>
           <option value="">Choose a time zone…</option>
+          {value && !timeZones.some((timezone) => timezone.value === value) && <option value={value}>{value}</option>}
           {timeZones.map((timezone) => <option key={timezone.value} value={timezone.value}>{timezone.label}</option>)}
         </select>
       </div>
@@ -415,17 +415,19 @@ export default function App() {
   const [newMember, setNewMember] = useState("");
   const [newMemberState, setNewMemberState] = useState("");
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
   const [newCustomerImage, setNewCustomerImage] = useState("");
   const [newCustomerRenewalDate, setNewCustomerRenewalDate] = useState("");
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [movingCustomerId, setMovingCustomerId] = useState("");
   const [moveToMemberId, setMoveToMemberId] = useState("");
   const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
   const [listDialog, setListDialog] = useState<ListDialog>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  const [manualTicketCount, setManualTicketCount] = useState("");
+  const [manualTicketEntries, setManualTicketEntries] = useState([{ month: "", count: "" }]);
   const [manualTicketMemberId, setManualTicketMemberId] = useState("");
   const [manualTicketCustomerId, setManualTicketCustomerId] = useState("");
   const [manualHoursCount, setManualHoursCount] = useState("");
@@ -798,20 +800,27 @@ export default function App() {
   }
 
   function openManualTicketDialog() {
-    const memberId = members[0]?.id ?? "";
-    setManualTicketMemberId(memberId);
-    setManualTicketCustomerId(customers.find((customer) => customer.memberId === memberId)?.id ?? "");
-    setManualTicketCount("");
+    setManualTicketMemberId("");
+    setManualTicketCustomerId("");
+    setManualTicketEntries([{ month: "", count: "" }]);
     setActiveDialog("manual-ticket");
   }
 
   function submitManualTicket() {
-    const count = Number(manualTicketCount);
     const customer = customers.find((item) => item.id === manualTicketCustomerId && item.memberId === manualTicketMemberId);
-    if (!customer || !Number.isInteger(count) || count < 1) return;
+    const months = quarterMonths(quarter).map((month) => month.key);
+    if (!customer || manualTicketEntries.some((entry) => !months.includes(entry.month) || !Number.isInteger(Number(entry.count)) || Number(entry.count) < 1)) return;
+    const ticketMonths = { ...customer.ticketMonths };
+    let total = 0;
+    for (const entry of manualTicketEntries) {
+      const count = Number(entry.count);
+      ticketMonths[entry.month] = (ticketMonths[entry.month] ?? 0) + count;
+      total += count;
+    }
     updateCustomer(customer.id, {
-      tickets: { ...customer.tickets, [quarter]: (customer.tickets[quarter] ?? 0) + count },
-    }, `${count} ticket${count === 1 ? "" : "s"} added to ${customer.name}.`);
+      tickets: { ...customer.tickets, [quarter]: (customer.tickets[quarter] ?? 0) + total },
+      ticketMonths,
+    }, `${total} ticket${total === 1 ? "" : "s"} added to ${customer.name}.`);
     setActiveDialog(null);
   }
 
@@ -822,6 +831,7 @@ export default function App() {
   }
 
   function openAddMemberDialog() {
+    setEditingMemberId(null);
     setNewMember("");
     setNewMemberState("");
     setNewMemberTimezone("");
@@ -829,10 +839,30 @@ export default function App() {
   }
 
   function openAddCustomerDialog() {
+    setEditingCustomerId(null);
     setNewCustomer("");
     setNewCustomerPrograms([]);
     setNewCustomerImage("");
     setNewCustomerRenewalDate("");
+    setActiveDialog("add-customer");
+  }
+
+  function openEditMemberDialog(member: Member) {
+    setEditingMemberId(member.id);
+    setNewMember(member.name);
+    setNewMemberState(member.state ?? "");
+    setNewMemberTimezone(member.timezone ?? "");
+    setListDialog(null);
+    setActiveDialog("add-member");
+  }
+
+  function openEditCustomerDialog(customer: Customer) {
+    setEditingCustomerId(customer.id);
+    setNewCustomer(customer.name);
+    setNewCustomerPrograms(customer.programs ?? []);
+    setNewCustomerImage(customer.image);
+    setNewCustomerRenewalDate(customer.renewalDate ?? "");
+    setListDialog(null);
     setActiveDialog("add-customer");
   }
 
@@ -1246,7 +1276,7 @@ export default function App() {
     <main className="app">
       <header className="app-header">
         <button type="button" className="brand-mark dashboard-icon-button" aria-label="Upload custom dashboard icon" title="Upload custom dashboard icon" onClick={() => dashboardIconInputRef.current?.click()}>
-          <img src={customDashboardIcon || alignmentHubMark} alt="" />
+          {customDashboardIcon ? <img src={customDashboardIcon} alt="" /> : <span className="workload-mark" aria-hidden="true"><UsersRound /><ChartNoAxesCombined /></span>}
         </button>
         <input ref={dashboardIconInputRef} className="dashboard-icon-input" type="file" accept="image/*" aria-label="Select a custom dashboard icon" onChange={(event) => { void uploadDashboardIcon(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
         <div className="header-copy">
@@ -1483,7 +1513,7 @@ export default function App() {
                       <span className="field-label">Tickets by month</span>
                       <output>Total: {tickets}</output>
                     </div>
-                    <p className="field-hint">Monthly counts from matching ticket CSV rows with a Date or Month column.</p>
+                    <p className="field-hint">Monthly counts from dated CSV rows and manual entries.</p>
                     <div className="monthly-ticket-chart" role="img" aria-label={`${customer.name} monthly tickets in ${quarter}: ${monthlyTickets.map((month) => `${month.label} ${month.count}`).join(", ")}`}>
                       <div className="monthly-ticket-axis" aria-hidden="true">
                         <span className="monthly-ticket-axis-title">Tickets</span>
@@ -1536,12 +1566,12 @@ export default function App() {
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="manual-ticket-title" onSubmit={(event) => { event.preventDefault(); submitManualTicket(); }}>
             <span className="eyebrow">MANUAL ENTRY</span>
             <h2 id="manual-ticket-title">Add ticket count</h2>
-            <p className="modal-description">Enter one or more ticket IDs. Each unique ID adds one ticket to the selected customer's {quarter} total.</p>
+            <p className="modal-description">Add ticket counts for months in {quarter}.</p>
             <label className="field-label" htmlFor="manual-ticket-member">Team member</label>
             <div className="select-shell"><select id="manual-ticket-member" required value={manualTicketMemberId} onChange={(event) => {
               const memberId = event.target.value;
               setManualTicketMemberId(memberId);
-              setManualTicketCustomerId(customers.find((customer) => customer.memberId === memberId)?.id ?? "");
+              setManualTicketCustomerId("");
             }}>
               <option value="">Choose a team member…</option>
               {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
@@ -1551,8 +1581,12 @@ export default function App() {
               <option value="">Choose an assigned customer…</option>
               {customers.filter((customer) => customer.memberId === manualTicketMemberId).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
             </select></div>
-            <label className="field-label" htmlFor="manual-ticket-count">Ticket count</label>
-            <input id="manual-ticket-count" type="number" min="1" step="1" required value={manualTicketCount} onChange={(event) => setManualTicketCount(event.target.value)} placeholder="Enter value" />
+            {manualTicketEntries.map((entry, index) => <div className="ticket-entry-row" key={index}>
+              <div><label className="field-label" htmlFor={`manual-ticket-count-${index}`}>Ticket count</label><input id={`manual-ticket-count-${index}`} type="number" min="1" step="1" required value={entry.count} onChange={(event) => setManualTicketEntries((entries) => entries.map((item, itemIndex) => itemIndex === index ? { ...item, count: event.target.value } : item))} placeholder="Enter value" /></div>
+              <div><label className="field-label" htmlFor={`manual-ticket-month-${index}`}>Month</label><input id={`manual-ticket-month-${index}`} type="month" min={quarterMonths(quarter)[0]?.key} max={quarterMonths(quarter)[2]?.key} required value={entry.month} onChange={(event) => setManualTicketEntries((entries) => entries.map((item, itemIndex) => itemIndex === index ? { ...item, month: event.target.value } : item))} /></div>
+              {manualTicketEntries.length > 1 && <button type="button" className="icon-button" aria-label={`Remove ticket entry ${index + 1}`} title="Remove ticket entry" onClick={() => setManualTicketEntries((entries) => entries.filter((_, itemIndex) => itemIndex !== index))}><img src="/trash.svg" alt="" /></button>}
+            </div>)}
+            <button type="button" className="cancel-button add-ticket-entry" onClick={() => setManualTicketEntries((entries) => [...entries, { month: "", count: "" }])}>+ Add another count</button>
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add tickets</button></div>
           </form>
         </div>
@@ -1580,17 +1614,20 @@ export default function App() {
         <div className="modal-backdrop">
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-member-title" onSubmit={(event) => {
             event.preventDefault();
-            if (!newMember.trim() || !usStates.includes(newMemberState) || !timeZones.some((timezone) => timezone.value === newMemberTimezone)) return;
-            setMembers((all) => [{
+            if (!newMember.trim() || !usStates.includes(newMemberState) || !newMemberTimezone) return;
+            if (editingMemberId) {
+              setMembers((all) => all.map((member) => member.id === editingMemberId ? { ...member, name: newMember.trim(), state: newMemberState, timezone: newMemberTimezone } : member));
+            } else setMembers((all) => [{
               id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", state: newMemberState, timezone: newMemberTimezone,
               quarterlyHours: { [quarter]: 0 },
             }, ...all]);
             setActiveDialog(null);
-            showFeedback(`${newMember.trim()} added to the roster.`);
+            if (editingMemberId) setListDialog("members");
+            showFeedback(`${newMember.trim()} ${editingMemberId ? "updated" : "added to the roster"}.`);
           }}>
             <span className="eyebrow">ROSTER</span>
-            <h2 id="add-member-title">Add team member</h2>
-            <p className="modal-description">New members appear at the top of the team board.</p>
+            <h2 id="add-member-title">{editingMemberId ? "Edit team member" : "Add team member"}</h2>
+            {!editingMemberId && <p className="modal-description">New members appear at the top of the team board.</p>}
             <label className="field-label" htmlFor="new-member-name">Name</label>
             <input id="new-member-name" required value={newMember} onChange={(event) => setNewMember(event.target.value)} />
             <label className="field-label" htmlFor="new-member-state">State</label>
@@ -1599,7 +1636,7 @@ export default function App() {
               {usStates.map((state) => <option key={state} value={state}>{state}</option>)}
             </select></div>
             <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add member</button></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingMemberId) setListDialog("members"); }}>Cancel</button><button type="submit" className="confirm-button">{editingMemberId ? "Save changes" : "Add member"}</button></div>
           </form>
         </div>
       )}
@@ -1609,17 +1646,20 @@ export default function App() {
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-customer-title" onSubmit={(event) => {
             event.preventDefault();
             if (!newCustomer.trim()) return;
-            setCustomers((all) => [...all, {
+            if (editingCustomerId) {
+              setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined } : customer));
+            } else setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
               memberId: "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
               renewalDate: newCustomerRenewalDate || undefined,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
-            showFeedback(`${newCustomer.trim()} added to the portfolio.`);
+            if (editingCustomerId) setListDialog("customers");
+            showFeedback(`${newCustomer.trim()} ${editingCustomerId ? "updated" : "added to the portfolio"}.`);
           }}>
             <span className="eyebrow">PORTFOLIO</span>
-            <h2 id="add-customer-title">Add customer</h2>
+            <h2 id="add-customer-title">{editingCustomerId ? "Edit customer" : "Add customer"}</h2>
             <div className="customer-create-details">
               <label className="customer-image-picker" title="Upload or change customer photo">
                 <input type="file" accept="image/*" aria-label="Upload customer image" onChange={(event) => { void uploadCustomerImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
@@ -1639,7 +1679,7 @@ export default function App() {
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Add customer</button></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingCustomerId) setListDialog("customers"); }}>Cancel</button><button type="submit" className="confirm-button">{editingCustomerId ? "Save changes" : "Add customer"}</button></div>
           </form>
         </div>
       )}
@@ -1711,9 +1751,9 @@ export default function App() {
                 const used = memberWorkloadPoints(member, customers, quarter);
                 const available = Math.max(0, Math.round((1 - used / 10) * 100));
                 const customerCount = customers.filter((customer) => customer.memberId === member.id).length;
-                return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></li>;
+                return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${member.name}`} title={`Edit ${member.name}`} onClick={() => openEditMemberDialog(member)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} title={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></div></li>;
               })
-              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></li>)
+              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></div></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
           </section>
