@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
 import { toPng } from "html-to-image";
-import { ChartNoAxesCombined, Pencil, UsersRound } from "lucide-react";
+import { ChartNoAxesCombined, ExternalLink, Pencil, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Session } from "@supabase/supabase-js";
@@ -63,6 +63,16 @@ type ReportSnapshot = {
 
 const now = new Date();
 const authenticationRequired = import.meta.env.VITE_AUTH_ENABLED === "true";
+const defaultSalesforceUrl = "https://login.salesforce.com/";
+function salesforceSignInUrl() {
+  try {
+    const url = new URL(import.meta.env.VITE_SALESFORCE_SSO_URL || defaultSalesforceUrl);
+    return url.protocol === "https:" ? url.href : defaultSalesforceUrl;
+  } catch {
+    return defaultSalesforceUrl;
+  }
+}
+const salesforceSsoUrl = salesforceSignInUrl();
 const currentQuarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
 const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
@@ -394,11 +404,6 @@ export default function App() {
   const [members, setMembers] = useState<Member[]>(() => !authenticationRequired && legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
   const [customers, setCustomers] = useState<Customer[]>(() => !authenticationRequired && legacyDataOwnerId ? loadCustomers(`capacity-customers:${legacyDataOwnerId}`) : loadCustomers());
   const [authSession, setAuthSession] = useState<Session | null>(null);
-  const dashboardIconKey = authSession?.user.id
-    ? `capacity-dashboard-icon:${authSession.user.id}`
-    : legacyDataOwnerId ? `capacity-dashboard-icon:${legacyDataOwnerId}` : "capacity-dashboard-icon";
-  const [customDashboardIcon, setCustomDashboardIcon] = useState(() => localStorage.getItem(dashboardIconKey) ?? "");
-  const dashboardIconInputRef = useRef<HTMLInputElement>(null);
   const [authLoading, setAuthLoading] = useState(authenticationRequired && authConfigured);
   const [accountDataReady, setAccountDataReady] = useState(!authenticationRequired);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -472,10 +477,6 @@ export default function App() {
       }
       if (session && !startedAt) localStorage.setItem("capacity-login-started-at", String(Date.now()));
       setAuthSession(session);
-      const iconKey = session?.user.id
-        ? `capacity-dashboard-icon:${session.user.id}`
-        : legacyDataOwnerId ? `capacity-dashboard-icon:${legacyDataOwnerId}` : "capacity-dashboard-icon";
-      setCustomDashboardIcon(localStorage.getItem(iconKey) ?? "");
       const metadata = session?.user.user_metadata ?? {};
       const savedDrive = metadata.connected_drive as DriveProvider | undefined;
       const preferredDrive = metadata.preferred_drive as DriveProvider | undefined;
@@ -532,37 +533,6 @@ export default function App() {
     const userId = authenticationRequired ? authSession?.user.id : legacyDataOwnerId;
     localStorage.setItem(userId ? `capacity-customers:${userId}` : "capacity-customers", JSON.stringify(customers));
   }, [customers, authSession?.user.id, accountDataReady, legacyDataOwnerId]);
-
-  async function uploadDashboardIcon(file?: File) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showFeedback("Choose an image file for the dashboard icon.");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      showFeedback("Dashboard icons must be smaller than 2 MB.");
-      return;
-    }
-    try {
-      const source = await readImageAsDataUrl(file);
-      const image = new Image();
-      image.src = source;
-      await image.decode();
-      const size = Math.min(image.naturalWidth, image.naturalHeight);
-      const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 128;
-      const context = canvas.getContext("2d");
-      if (!context || !size) throw new Error("Could not crop the dashboard icon.");
-      context.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2, size, size, 0, 0, 128, 128);
-      const icon = canvas.toDataURL("image/png");
-      localStorage.setItem(dashboardIconKey, icon);
-      setCustomDashboardIcon(icon);
-      showFeedback("Dashboard icon updated.");
-    } catch {
-      showFeedback("Could not save the dashboard icon.");
-    }
-  }
 
   useEffect(() => {
     if (!authenticationRequired || !authSession || !supabase) return;
@@ -1275,10 +1245,7 @@ export default function App() {
   return (
     <main className="app">
       <header className="app-header">
-        <button type="button" className="brand-mark dashboard-icon-button" aria-label="Upload custom dashboard icon" title="Upload custom dashboard icon" onClick={() => dashboardIconInputRef.current?.click()}>
-          {customDashboardIcon ? <img src={customDashboardIcon} alt="" /> : <span className="workload-mark" aria-hidden="true"><UsersRound /><ChartNoAxesCombined /></span>}
-        </button>
-        <input ref={dashboardIconInputRef} className="dashboard-icon-input" type="file" accept="image/*" aria-label="Select a custom dashboard icon" onChange={(event) => { void uploadDashboardIcon(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+        <div className="brand-mark dashboard-mark" aria-hidden="true"><span className="workload-mark"><UsersRound /><ChartNoAxesCombined /></span></div>
         <div className="header-copy">
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
           <h1>Alignment Hub</h1>
@@ -1362,6 +1329,7 @@ export default function App() {
       <section className="member-grid" aria-label="Team capacity by member">
         {memberStats.map(({ member, assigned, used, available, fill, sessionHours }) => (
           <article className="member-card" key={member.id} data-member-id={member.id}>
+            <div className="member-overview">
             <div className="member-heading">
               <div className="member-profile">
                 <span className={`available-percent ${available < 25 ? "available-percent-low" : "available-percent-good"}`}>{available}% available</span>
@@ -1422,6 +1390,7 @@ export default function App() {
               </div>
               <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
             </div>
+            </div>
 
             <div className="engagement-heading">
               <div>
@@ -1476,7 +1445,7 @@ export default function App() {
                     <div className="customer-identity">
                       <div className="customer-name-row">
                         <span className="customer-name">{customer.name}</span>
-                        {renewalApproaching(customer.renewalDate) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
+                        {renewalApproaching(customer.renewalDate) && <><span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} title="Open Salesforce sign-in in a new tab">Salesforce <ExternalLink size={12} aria-hidden="true" /></a></>}
                       </div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId

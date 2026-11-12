@@ -12,9 +12,8 @@ Capacity planning tool for team members designated to specific customers for a p
 - Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Add a `Date`, `Created Date`, `Opened Date`, or `Month` column to populate the monthly ticket chart; manual entry accepts multiple counts for months in the selected quarter.
 - The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. Close it or click outside to return.
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state and choose from Eastern, Central, Mountain, Pacific, Alaska, and Hawaii timezones, in that order.
-- Click the dashboard mark to upload a custom icon. Images are center-cropped to a square and saved for the current browser account.
-- New team-member timezones are Eastern, Central, Mountain, Pacific, Alaska, and Hawaii, in westward order. Click the dashboard mark to upload a custom square-cropped icon; it is saved with the current account in this browser.
-- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged.
+- New team-member timezones are Eastern, Central, Mountain, Pacific, Alaska, and Hawaii, in westward order.
+- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged. Its Salesforce action opens Salesforce sign-in by default; set `VITE_SALESFORCE_SSO_URL` to your organization's HTTPS SSO landing URL for direct access.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member timezones come from their selection, falling back to their state for older records.
 - Customer and member lists open from the summary totals and allow editing or deletion. Delete actions require typing `delete`.
