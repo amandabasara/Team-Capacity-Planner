@@ -13,11 +13,11 @@ Capacity planning tool for team members designated to specific customers for a p
 - The map shows only team members, pinned in their state with their dashboard capacity avatar and available percentage. Close it or click outside to return.
 - Starter locations are Amanda (Florida), Julie (North Carolina), Misti (Washington), Sam (Oregon), and Nathan (New York). New team members must provide a state and choose from Eastern, Central, Mountain, Pacific, Alaska, and Hawaii timezones, in that order.
 - New team-member timezones are Eastern, Central, Mountain, Pacific, Alaska, and Hawaii, in westward order.
-- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged. Its Salesforce action opens Salesforce sign-in by default; set `VITE_SALESFORCE_SSO_URL` to your organization's HTTPS SSO landing URL for direct access.
+- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged. Each assigned customer has a Salesforce sign-in action; set `VITE_SALESFORCE_SSO_URL` to your organization's HTTPS SSO landing URL for direct access.
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member timezones come from their selection, falling back to their state for older records.
 - Customer and member lists open from the summary totals and allow editing or deletion. Delete actions require typing `delete`.
-- Each member card has an Active Customer Engagements header with its alignment control. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
+- Each member card has a named Customer Portfolio and Active Customer Engagements header with its alignment control. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
 
 ## Optional secure access
 

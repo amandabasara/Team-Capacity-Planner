@@ -1390,12 +1390,11 @@ export default function App() {
               </div>
               <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
             </div>
-            </div>
 
             <div className="engagement-heading">
               <div>
-                <span className="eyebrow">CUSTOMER PORTFOLIO</span>
-                <h3>Active Customer Engagements for {member.name}</h3>
+                <span className="eyebrow">CUSTOMER PORTFOLIO for {member.name}</span>
+                <h3>Active Customer Engagements</h3>
               </div>
               <div className="assignment-control">
                 <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
@@ -1418,6 +1417,7 @@ export default function App() {
                   </select>
                 </div>
               </div>
+            </div>
             </div>
 
             {assigned.map((customer) => {
@@ -1445,8 +1445,9 @@ export default function App() {
                     <div className="customer-identity">
                       <div className="customer-name-row">
                         <span className="customer-name">{customer.name}</span>
-                        {renewalApproaching(customer.renewalDate) && <><span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} title="Open Salesforce sign-in in a new tab">Salesforce <ExternalLink size={12} aria-hidden="true" /></a></>}
+                        {renewalApproaching(customer.renewalDate) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
                       </div>
+                      <div className="customer-salesforce"><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} title="Open Salesforce sign-in in a new tab">Salesforce <ExternalLink size={12} aria-hidden="true" /></a></div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`

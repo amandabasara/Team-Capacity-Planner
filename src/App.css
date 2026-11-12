@@ -151,6 +151,7 @@
 .renewal-notice { display: inline-block; max-width: 100%; padding: 3px 5px; border: 1px solid #e6c45b; border-radius: 3px; background: #fff4c2; color: #694d00; font-size: 9px; line-height: 1.3; overflow-wrap: anywhere; }
 .salesforce-link { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid #a4c9e8; border-radius: 3px; background: #edf6fc; color: #075783; font-size: 10px; font-weight: 650; line-height: 1.3; text-decoration: none; }
 .salesforce-link:hover { background: #dceffa; text-decoration: underline; }
+.customer-salesforce { margin-top: 4px; }
 .customer-subtitle { display: block; margin-top: 3px; }
 .program-summary { display: block; margin-top: 3px; color: var(--purple-dark); font-size: 9px; line-height: 1.4; }
 .temperature-control { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
@@ -183,7 +184,7 @@
 .monthly-ticket-value { position: absolute; left: 50%; color: var(--ink); font-size: 9px; font-weight: 650; line-height: 1; transform: translateX(-50%); }
 .monthly-ticket-month { position: absolute; right: 0; bottom: 1px; left: 0; color: var(--muted); font-size: 8px; text-align: center; }
 .ticket-points { margin: 4px 0 0; text-align: right; }
-.engagement-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px 12px; margin-top: 15px; padding: 12px; border-left: 3px solid #76549b; background: #f0ebf5; }
+.engagement-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px 12px; padding: 12px 0 14px; border-top: 1px solid #e8e2ee; }
 .engagement-heading h3 { margin: 3px 0 0; color: var(--ink); font-size: 13px; }
 .assignment-control { flex: 1 1 140px; max-width: 200px; min-width: 130px; }
 .assignment-control .field-label { margin-top: 0; color: #4a2d70; font-weight: 700; }
