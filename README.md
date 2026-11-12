@@ -17,7 +17,7 @@ Capacity planning tool for team members designated to specific customers for a p
 - Reports can cover the full team, one member, or several separate member reports. Email drafts default to the signed-in address; report HTML can be saved to the connected drive. Formatted emails include timezone capacity and flagged-customer notes.
 - When optional login is enabled, sessions expire after eight hours. Passwords and drive tokens are not stored by the app. Member timezones come from their selection, falling back to their state for older records.
 - Customer and member lists open from the summary totals and allow editing or deletion. Delete actions require typing `delete`.
-- Each member card has a named Customer Portfolio and Active Customer Engagements header with its alignment control. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
+- Each member card has a named Customer Portfolio and Active Customer Engagements header with its alignment control. Customer lists start collapsed and can be expanded independently; report images include their customer details. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
 
 ## Optional secure access
 

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
+import { flushSync } from "react-dom";
 import { toPng } from "html-to-image";
-import { ChartNoAxesCombined, ExternalLink, Pencil, UsersRound } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, ExternalLink, Pencil, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Session } from "@supabase/supabase-js";
@@ -442,6 +443,7 @@ export default function App() {
   const [reportScope, setReportScope] = useState<ReportScope>("team");
   const [reportMemberIds, setReportMemberIds] = useState<string[]>([]);
   const [mapOpen, setMapOpen] = useState(false);
+  const [expandedMemberIds, setExpandedMemberIds] = useState<Set<string>>(() => new Set());
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
@@ -940,7 +942,11 @@ export default function App() {
     const targetIds = new Set(targetStats.map(({ member }) => member.id));
     const memberCards = allMemberCards.filter((card) => targetIds.has(card.dataset.memberId ?? ""));
     if (memberCards.length !== targetStats.length) return;
-    setIsGeneratingReport(true);
+    const previousExpandedMemberIds = expandedMemberIds;
+    flushSync(() => {
+      setIsGeneratingReport(true);
+      setExpandedMemberIds(new Set([...expandedMemberIds, ...targetIds]));
+    });
     try {
       const options = {
         backgroundColor: "#ffffff",
@@ -1019,6 +1025,7 @@ export default function App() {
     } catch {
       showFeedback("Could not capture the dashboard images. Please retry after images finish loading.");
     } finally {
+      setExpandedMemberIds(previousExpandedMemberIds);
       setIsGeneratingReport(false);
     }
   }
@@ -1395,6 +1402,20 @@ export default function App() {
               <div>
                 <span className="eyebrow">CUSTOMER PORTFOLIO for {member.name}</span>
                 <h3>Active Customer Engagements</h3>
+                <button
+                  type="button"
+                  className="portfolio-toggle"
+                  aria-expanded={expandedMemberIds.has(member.id)}
+                  aria-controls={`portfolio-customers-${member.id}`}
+                  aria-label={`${expandedMemberIds.has(member.id) ? "Hide" : "Show"} customers for ${member.name}`}
+                  disabled={isGeneratingReport}
+                  onClick={() => setExpandedMemberIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(member.id)) next.delete(member.id);
+                    else next.add(member.id);
+                    return next;
+                  })}
+                >{expandedMemberIds.has(member.id) ? "Hide" : "Show"} customers ({assigned.length}) <ChevronDown size={14} aria-hidden="true" /></button>
               </div>
               <div className="assignment-control">
                 <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
@@ -1420,6 +1441,7 @@ export default function App() {
             </div>
             </div>
 
+            <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!expandedMemberIds.has(member.id)}>
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
               const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
@@ -1510,6 +1532,8 @@ export default function App() {
                 </div>
               );
             })}
+            {assigned.length === 0 && <p className="portfolio-empty">No customers aligned.</p>}
+            </div>
 
           </article>
         ))}
