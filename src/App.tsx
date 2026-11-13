@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
+import type { CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { toPng } from "html-to-image";
-import { ChartNoAxesCombined, ChevronDown, ExternalLink, Pencil, UsersRound } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, Download, ExternalLink, Pencil, Settings, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Session } from "@supabase/supabase-js";
 import { authConfigured, supabase } from "./lib/supabase";
+import { defaultSettings, loadSettings, validSettings } from "./settings";
+import type { DashboardSettings } from "./settings";
 import "./App.css";
 
 type Member = {
@@ -43,6 +46,7 @@ type DeleteRequest = { type: "member" | "customer"; id: string } | null;
 type ReportScope = "team" | "single" | "several";
 type DriveProvider = "google" | "onedrive";
 type SessionWithProviderToken = Session & { provider_token?: string };
+type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 type IndividualReport = {
   name: string;
   subject: string;
@@ -219,12 +223,12 @@ const initialMembers: Member[] = [
 ];
 
 const initialCustomers: Customer[] = [
-  { id: "c1", name: "Bank", image: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
-  { id: "c2", name: "Edu Institution", image: "https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=240&q=85", memberId: "m2", temperature: 6, tickets: {}, programs: [] },
-  { id: "c3", name: "Hospital", image: "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=240&q=85", memberId: "m3", temperature: 3, tickets: {}, programs: [] },
-  { id: "c4", name: "Bigger Bank", image: "https://images.unsplash.com/photo-1444653614773-995cb1ef9efa?auto=format&fit=crop&w=240&q=85", memberId: "m4", temperature: 7, tickets: {}, programs: [] },
-  { id: "c5", name: "Smaller Bank", image: "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=240&q=85", memberId: "m5", temperature: 5, tickets: {}, programs: [] },
-  { id: "c6", name: "Retail Store", image: "https://images.unsplash.com/photo-1604719312566-8912e9c8a9a9?auto=format&fit=crop&w=240&q=85", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
+  { id: "c1", name: "Bank", image: "", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
+  { id: "c2", name: "Edu Institution", image: "", memberId: "m2", temperature: 6, tickets: {}, programs: [] },
+  { id: "c3", name: "Hospital", image: "", memberId: "m3", temperature: 3, tickets: {}, programs: [] },
+  { id: "c4", name: "Bigger Bank", image: "", memberId: "m4", temperature: 7, tickets: {}, programs: [] },
+  { id: "c5", name: "Smaller Bank", image: "", memberId: "m5", temperature: 5, tickets: {}, programs: [] },
+  { id: "c6", name: "Retail Store", image: "", memberId: "m1", temperature: 4, tickets: {}, programs: [] },
 ];
 
 function readSaved<T>(key: string, fallback: T): T {
@@ -316,39 +320,45 @@ function readImageAsDataUrl(file: File) {
   });
 }
 
-function ticketPoints(tickets: number) {
+function ticketPoints(tickets: number, settings: DashboardSettings) {
   if (tickets <= 0) return 0;
-  if (tickets < 10) return 1;
-  if (tickets < 20) return 2;
-  if (tickets <= 30) return 3;
+  if (tickets < settings.ticketTwoStarts) return 1;
+  if (tickets < settings.ticketThreeStarts) return 2;
+  if (tickets < settings.ticketFourStarts) return 3;
   return 4;
 }
 
-function renewalApproaching(renewalDate?: string) {
+function renewalApproaching(renewalDate: string | undefined, renewalDays: number) {
   if (!renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(renewalDate)) return false;
   const today = new Date();
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
   const renewalUtc = Date.parse(`${renewalDate}T00:00:00Z`);
   const daysUntilRenewal = (renewalUtc - todayUtc) / 86400000;
-  return daysUntilRenewal >= 0 && daysUntilRenewal < 90;
+  return daysUntilRenewal >= 0 && daysUntilRenewal < renewalDays;
 }
 
-function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string) {
+function darkBackground(color: string) {
+  const channels = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16) / 255)
+    .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722 < 0.18;
+}
+
+function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string, settings: DashboardSettings) {
   const assignedCustomers = customers.filter((customer) => customer.memberId === member.id);
-  const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0), 0);
+  const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0, settings), 0);
   const temperaturePoints = assignedCustomers.reduce((sum, customer) => sum + customer.temperature, 0);
-  const sessionHoursPoints = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > 50 ? 1 : 0;
+  const sessionHoursPoints = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > settings.sessionPointAfter ? 1 : 0;
   return ticketWorkloadPoints + temperaturePoints + sessionHoursPoints;
 }
 
-function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string) {
+function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string, settings: DashboardSettings) {
   const grouped = new Map<string, { members: number; availablePoints: number; totalPoints: number }>();
   for (const member of members) {
     const timezone = timezoneForMember(member);
     const group = grouped.get(timezone) ?? { members: 0, availablePoints: 0, totalPoints: 0 };
     group.members++;
-    group.totalPoints += 10;
-    group.availablePoints += Math.max(0, 10 - memberWorkloadPoints(member, customers, quarter));
+    group.totalPoints += settings.capacityPoints;
+    group.availablePoints += Math.max(0, settings.capacityPoints - memberWorkloadPoints(member, customers, quarter, settings));
     grouped.set(timezone, group);
   }
   return [...grouped].map(([timezone, capacity]) => ({
@@ -400,11 +410,30 @@ function TimezonePicker({ id, value, onChange, required = true }: TimezonePicker
   );
 }
 
+type NumberSettingProps = {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+};
+
+function NumberSetting({ id, label, value, min, max, onChange }: NumberSettingProps) {
+  return <div><label className="field-label" htmlFor={id}>{label}</label><input id={id} type="number" min={min} max={max} step="1" required value={Number.isFinite(value) ? value : ""} onChange={(event) => onChange(event.currentTarget.valueAsNumber)} /></div>;
+}
+
 export default function App() {
   const [legacyDataOwnerId] = useState(() => localStorage.getItem("capacity-data-owner"));
   const [members, setMembers] = useState<Member[]>(() => !authenticationRequired && legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
   const [customers, setCustomers] = useState<Customer[]>(() => !authenticationRequired && legacyDataOwnerId ? loadCustomers(`capacity-customers:${legacyDataOwnerId}`) : loadCustomers());
   const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [settings, setSettings] = useState<DashboardSettings>(() => loadSettings(!authenticationRequired && legacyDataOwnerId ? `capacity-settings:${legacyDataOwnerId}` : "capacity-settings"));
+  const [settingsDraft, setSettingsDraft] = useState<DashboardSettings>(settings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [authLoading, setAuthLoading] = useState(authenticationRequired && authConfigured);
   const [accountDataReady, setAccountDataReady] = useState(!authenticationRequired);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -443,13 +472,56 @@ export default function App() {
   const [reportScope, setReportScope] = useState<ReportScope>("team");
   const [reportMemberIds, setReportMemberIds] = useState<string[]>([]);
   const [mapOpen, setMapOpen] = useState(false);
-  const [expandedMemberIds, setExpandedMemberIds] = useState<Set<string>>(() => new Set());
+  const [portfolioOverrides, setPortfolioOverrides] = useState<Record<string, boolean>>({});
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
   const [alignmentType, setAlignmentType] = useState<AlignmentType>("permanent");
   const [coverageForMemberId, setCoverageForMemberId] = useState("");
   const mapContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    let latestCheck = 0;
+    const updateConnection = () => {
+      const checkId = ++latestCheck;
+      if (!navigator.onLine) { setIsOnline(false); return; }
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 5000);
+      const url = new URL(import.meta.env.BASE_URL, window.location.origin);
+      url.searchParams.set("_network_check", String(Date.now()));
+      void fetch(url, { cache: "no-store", signal: controller.signal }).then((response) => {
+        if (active && checkId === latestCheck) setIsOnline(response.ok);
+      }).catch(() => {
+        if (active && checkId === latestCheck) setIsOnline(false);
+      }).finally(() => window.clearTimeout(timeout));
+    };
+    const offerInstall = (event: Event) => { event.preventDefault(); setInstallPrompt(event as InstallPromptEvent); };
+    const installed = () => setInstallPrompt(null);
+    updateConnection();
+    const interval = window.setInterval(updateConnection, 30000);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    window.addEventListener("beforeinstallprompt", offerInstall);
+    window.addEventListener("appinstalled", installed);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+      window.removeEventListener("beforeinstallprompt", offerInstall);
+      window.removeEventListener("appinstalled", installed);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const settingsButton = settingsButtonRef.current;
+    document.getElementById("settings-accent")?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setSettingsOpen(false); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => { window.removeEventListener("keydown", closeOnEscape); settingsButton?.focus(); };
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (!authenticationRequired || !supabase) {
@@ -514,11 +586,16 @@ export default function App() {
       if (!localStorage.getItem(memberKey) && !localStorage.getItem(customerKey) && !legacyOwner) {
         setMembers(loadMembers());
         setCustomers(loadCustomers());
+        const migratedSettings = loadSettings("capacity-settings");
+        setSettings(migratedSettings);
+        localStorage.setItem(`capacity-settings:${userId}`, JSON.stringify(migratedSettings));
         localStorage.setItem("capacity-data-owner", userId);
       } else {
         setMembers(loadMembers(memberKey));
         setCustomers(loadCustomers(customerKey));
+        setSettings(loadSettings(`capacity-settings:${userId}`));
       }
+      setPortfolioOverrides({});
       setAccountDataReady(true);
     });
     return () => { active = false; };
@@ -573,20 +650,20 @@ export default function App() {
   }, [authSession]);
 
   useEffect(() => {
-    if (!mapOpen || !mapContainerRef.current) return;
+    if (!mapOpen || !isOnline || !mapContainerRef.current) return;
     const map = L.map(mapContainerRef.current, { worldCopyJump: true, minZoom: 0 });
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
     }).addTo(map);
     const markers = members.map((member) => {
-      const used = memberWorkloadPoints(member, customers, quarter);
+      const used = memberWorkloadPoints(member, customers, quarter, settings);
       return {
         name: member.name,
         state: member.state ?? "State unknown",
         detail: `${member.name} · ${member.state ?? "State unknown"} · ${timezoneForMember(member)}`,
-        available: Math.max(0, Math.round((1 - used / 10) * 100)),
-        fill: Math.min(100, (used / 10) * 100),
+        available: Math.max(0, Math.round((1 - used / settings.capacityPoints) * 100)),
+        fill: Math.min(100, (used / settings.capacityPoints) * 100),
         coordinates: coordinatesForMember(member),
       };
     });
@@ -610,7 +687,7 @@ export default function App() {
         }
         const icon = L.divIcon({
           className: "team-map-leaflet-icon",
-          html: `<span class="team-map-marker"><b class="team-map-percent ${marker.available < 25 ? "low" : ""}">${marker.available}%</b><span class="team-map-face" style="background-image:linear-gradient(to top,rgba(111,70,166,.5) ${marker.fill}%,transparent ${marker.fill}%)">${escapeHtml(initials(marker.name))}</span><i class="team-map-pointer"></i></span>`,
+          html: `<span class="team-map-marker"><b class="team-map-percent ${marker.available < 25 ? "low" : ""}">${marker.available}%</b><span class="team-map-face" style="background-image:linear-gradient(to top,${settings.accentColor}80 ${marker.fill}%,transparent ${marker.fill}%)">${escapeHtml(initials(marker.name))}</span><i class="team-map-pointer"></i></span>`,
           iconSize: [62, 62],
           iconAnchor: [31, 52],
         });
@@ -628,7 +705,7 @@ export default function App() {
       window.clearTimeout(resizeTimer);
       map.remove();
     };
-  }, [mapOpen, members, customers, quarter]);
+  }, [mapOpen, isOnline, members, customers, quarter, settings]);
   useEffect(() => {
     if (!actionFeedback) return;
     const timeout = window.setTimeout(() => setActionFeedback(""), 3200);
@@ -910,24 +987,24 @@ export default function App() {
 
   const memberStats = members.map((member) => {
     const assigned = customers.filter((customer) => customer.memberId === member.id);
-    const used = memberWorkloadPoints(member, customers, quarter);
+    const used = memberWorkloadPoints(member, customers, quarter, settings);
     return {
       member,
       assigned,
       used,
-      available: Math.max(0, Math.round((1 - used / 10) * 100)),
-      fill: Math.min(100, (used / 10) * 100),
+      available: Math.max(0, Math.round((1 - used / settings.capacityPoints) * 100)),
+      fill: Math.min(100, (used / settings.capacityPoints) * 100),
       sessionHours: clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100),
     };
   });
 
-  const totalCapacityPoints = members.length * 10;
-  const availableCapacityPoints = memberStats.reduce((sum, stats) => sum + Math.max(0, 10 - stats.used), 0);
+  const totalCapacityPoints = members.length * settings.capacityPoints;
+  const availableCapacityPoints = memberStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0);
   const availableCapacityPercent = totalCapacityPoints
     ? Math.round((availableCapacityPoints / totalCapacityPoints) * 100)
     : 0;
-  const estimatedCustomersMin = Math.floor(availableCapacityPoints / 6);
-  const estimatedCustomersMax = Math.floor(availableCapacityPoints / 3);
+  const estimatedCustomersMin = Math.floor(availableCapacityPoints / settings.estimateMaxPoints);
+  const estimatedCustomersMax = Math.floor(availableCapacityPoints / settings.estimateMinPoints);
 
   async function createEmailReport() {
     const teamGrid = document.querySelector<HTMLElement>(".member-grid");
@@ -942,15 +1019,15 @@ export default function App() {
     const targetIds = new Set(targetStats.map(({ member }) => member.id));
     const memberCards = allMemberCards.filter((card) => targetIds.has(card.dataset.memberId ?? ""));
     if (memberCards.length !== targetStats.length) return;
-    const previousExpandedMemberIds = expandedMemberIds;
+    const previousPortfolioOverrides = portfolioOverrides;
     flushSync(() => {
       setIsGeneratingReport(true);
-      setExpandedMemberIds(new Set([...expandedMemberIds, ...targetIds]));
+      setPortfolioOverrides({ ...portfolioOverrides, ...Object.fromEntries([...targetIds].map((id) => [id, true])) });
     });
     try {
       const options = {
         backgroundColor: "#ffffff",
-        cacheBust: true,
+        cacheBust: isOnline,
         pixelRatio: 1.5,
         imagePlaceholder: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Crect width='48' height='48' fill='%23f3eff8'/%3E%3C/svg%3E",
       };
@@ -963,17 +1040,17 @@ export default function App() {
       const reportCustomers = reportScope === "team"
         ? customers
         : customers.filter((customer) => targetIds.has(customer.memberId));
-      const reportAvailablePoints = targetStats.reduce((sum, stats) => sum + Math.max(0, 10 - stats.used), 0);
-      const reportTotalPoints = targetStats.length * 10;
+      const reportAvailablePoints = targetStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0);
+      const reportTotalPoints = targetStats.length * settings.capacityPoints;
       const reportCapacityPercent = reportTotalPoints ? Math.round((reportAvailablePoints / reportTotalPoints) * 100) : 0;
-      const reportEstimatedMin = Math.floor(reportAvailablePoints / 6);
-      const reportEstimatedMax = Math.floor(reportAvailablePoints / 3);
+      const reportEstimatedMin = Math.floor(reportAvailablePoints / settings.estimateMaxPoints);
+      const reportEstimatedMax = Math.floor(reportAvailablePoints / settings.estimateMinPoints);
       const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/10 workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
+        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
       const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
-      const timezoneRowsSummary = timezoneCapacitySummary(reportMembers, reportCustomers, quarter);
+      const timezoneRowsSummary = timezoneCapacitySummary(reportMembers, reportCustomers, quarter, settings);
       const timezoneNotes = timezoneRowsSummary.map((item) =>
         `${item.timezone}: ${item.availablePoints.toFixed(1)} of ${item.totalPoints} points available (${item.percentage}%, ${item.members} team member${item.members === 1 ? "" : "s"}).`
       );
@@ -985,7 +1062,7 @@ export default function App() {
       const body = [
         reportTitle,
         `Available capacity: ${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} points (${reportCapacityPercent}%).`,
-        `Estimated additional customers: ${reportEstimatedMin}-${reportEstimatedMax} (assuming 3-6 points per customer).`,
+        `Estimated additional customers: ${reportEstimatedMin}-${reportEstimatedMax} (assuming ${settings.estimateMinPoints}-${settings.estimateMaxPoints} points per customer).`,
         "Capacity by timezone:",
         ...timezoneNotes,
         flaggedNote,
@@ -1003,7 +1080,7 @@ export default function App() {
           const timezoneRows = timezoneRowsSummary.map((item) => `<tr><td>${escapeHtml(item.timezone)}</td><td>${item.availablePoints.toFixed(1)} / ${item.totalPoints} pts</td><td>${item.percentage}%</td><td>${item.members}</td></tr>`).join("");
           const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: ${escapeHtml(authSession?.user.email ?? "")}</p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
           const individualReports = targetStats.map((stats, index) => {
-            const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter)[0];
+            const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter, settings)[0];
             const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
             const memberFlagged = memberCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
             const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
@@ -1017,7 +1094,7 @@ export default function App() {
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(reportTitle)}</title>
 <style>body{margin:0;padding:32px;background:#f7f6f8;color:#17151b;font:15px/1.5 Arial,sans-serif}.report{max-width:1100px;margin:auto}.summary,.member{margin:18px 0;padding:20px;background:#fff;border:1px solid #e8e6eb}.summary img,.member img{display:block;width:100%;height:auto;margin-top:12px}.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.member{margin:0}.member h2{margin:0;font-size:18px}.member p{font-size:13px}</style></head>
         <body><main class="report"><h1>${escapeHtml(reportTitle)}</h1>
-        ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at 3-6 points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
+        ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at ${settings.estimateMinPoints}-${settings.estimateMaxPoints} points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
 <div class="members">${memberSections}</div></main></body></html>`;
           setEmailReport({ subject: reportTitle, recipientEmail: authSession?.user.email ?? "", body, html, emailHtml: emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB"), teamImage, memberImages, individualReports: individualReports.map((report) => ({ ...report, emailHtml: report.emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB") })) });
       setActiveDialog("report");
@@ -1025,7 +1102,7 @@ export default function App() {
     } catch {
       showFeedback("Could not capture the dashboard images. Please retry after images finish loading.");
     } finally {
-      setExpandedMemberIds(previousExpandedMemberIds);
+      setPortfolioOverrides(previousPortfolioOverrides);
       setIsGeneratingReport(false);
     }
   }
@@ -1196,6 +1273,10 @@ export default function App() {
     );
   }
 
+  if (authenticationRequired && !isOnline && (authLoading || !authSession || !connectedDrive)) {
+    return <main className="auth-page"><section className="auth-panel"><h1>Offline</h1><p>Sign-in and drive connection require an internet connection. Reconnect to access this protected account.</p></section></main>;
+  }
+
   if (authenticationRequired && authLoading) return <main className="auth-page"><div className="auth-loading"><span className="report-spinner" />Checking secure session…</div></main>;
 
   if (authenticationRequired && !authSession) {
@@ -1250,19 +1331,23 @@ export default function App() {
   }
 
   return (
-    <main className="app">
+    <main className="app" style={{ "--theme-accent": settings.accentColor, "--theme-background": settings.backgroundColor, "--canvas-ink": darkBackground(settings.backgroundColor) ? "#ffffff" : "#17151b", "--canvas-muted": darkBackground(settings.backgroundColor) ? "#eeeeee" : "#59555f" } as CSSProperties}>
       <header className="app-header">
         <div className="brand-mark dashboard-mark" aria-hidden="true"><span className="workload-mark"><UsersRound /><ChartNoAxesCombined /></span></div>
         <div className="header-copy">
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
-          <h1>Alignment Hub</h1>
+          <div className="header-title-row"><h1>Alignment Hub</h1><div className="header-actions">
+            <button ref={settingsButtonRef} type="button" className="header-settings" aria-label="Settings" title="Settings" onClick={() => { setSettingsDraft(settings); setSettingsOpen(true); }}><Settings size={19} aria-hidden="true" /></button>
+            <a className="header-problem" href="https://github.com/amandabasara/Team-Capacity-Planner/issues/new" target="_blank" rel="noopener noreferrer" aria-disabled={!isOnline} title={isOnline ? "Open a GitHub issue" : "Issue reporting requires an internet connection"} onClick={(event) => { if (!isOnline) { event.preventDefault(); showFeedback("Issue reporting requires an internet connection."); } }}>Report a Problem <ExternalLink size={13} aria-hidden="true" /></a>
+            {installPrompt && <button type="button" className="header-install" onClick={async () => { await installPrompt.prompt(); await installPrompt.userChoice; setInstallPrompt(null); }}><Download size={14} aria-hidden="true" /> Install</button>}
+          </div></div>
           <p>Capacity planning tool for team members designated to specific customers for a proactive and reactive customer support experience.</p>
         </div>
         <section className="capacity-insight" aria-label="Team capacity forecast">
           <div className="capacity-insight-heading">
             <span>AVAILABLE TEAM CAPACITY</span>
             <div className="capacity-actions">
-              <button type="button" className="map-launch" aria-label="Open team and customer map" title="Open global team and customer map" onClick={() => setMapOpen(true)}>
+              <button type="button" className="map-launch" aria-label="Open team and customer map" title={isOnline ? "Open global team and customer map" : "Map requires an internet connection"} disabled={!isOnline} onClick={() => setMapOpen(true)}>
                 <img src="/map-pin.svg" alt="" />
               </button>
               <strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong>
@@ -1272,7 +1357,7 @@ export default function App() {
           <div className="capacity-insight-track" role="meter" aria-label="Available team capacity" aria-valuemin={0} aria-valuemax={Math.max(totalCapacityPoints, 1)} aria-valuenow={availableCapacityPoints}>
             <span style={{ width: `${availableCapacityPercent}%` }} />
           </div>
-          <p>Estimated room for <b>{estimatedCustomersMin}–{estimatedCustomersMax} customers</b><span>at 3–6 pts each</span></p>
+          <p>Estimated room for <b>{estimatedCustomersMin}–{estimatedCustomersMax} customers</b><span>at {settings.estimateMinPoints}–{settings.estimateMaxPoints} pts each</span></p>
         </section>
         <div className="quarter-control">
           <label htmlFor="planning-quarter">Planning quarter</label>
@@ -1286,6 +1371,8 @@ export default function App() {
         </div>
       </header>
 
+      {!isOnline && <p className="offline-notice" role="status">Offline: maps, Salesforce, GitHub, and cloud services require an internet connection. Planning data stays on this device.</p>}
+
       <section className="summary" aria-label="Quarter summary">
         <button type="button" className="summary-item summary-button" onClick={() => setListDialog("members")}><span className="eyebrow">TEAM MEMBERS</span><strong>{members.length}</strong><span className="summary-hint">View team list</span></button>
         <button type="button" className="summary-item summary-button" onClick={() => setListDialog("customers")}><span className="eyebrow">CUSTOMERS</span><strong>{customers.length}</strong><span className="summary-hint">View customer list</span></button>
@@ -1295,7 +1382,7 @@ export default function App() {
       <section className="toolbar" aria-label="Planner tools">
         <div>
           <span className="eyebrow">PORTFOLIO LOAD</span>
-          <p>Workload combines ticket points and customer temperature, measured against 10 points per person.</p>
+          <p>Workload combines ticket points, customer temperature, and session hours, measured against {settings.capacityPoints} points per person.</p>
         </div>
         <div className="import-controls">
           <label className="upload-button">
@@ -1342,7 +1429,7 @@ export default function App() {
                 <span className={`available-percent ${available < 25 ? "available-percent-low" : "available-percent-good"}`}>{available}% available</span>
                 <div
                   className="member-avatar"
-                  style={{ backgroundImage: `linear-gradient(to top, rgba(111,70,166,.5) ${fill}%, transparent ${fill}%)` }}
+                  style={{ backgroundImage: `linear-gradient(to top, ${settings.accentColor}80 ${fill}%, transparent ${fill}%)` }}
                   title={`${Math.round(fill)}% capacity used, ${available}% available`}
                   aria-label={`${member.name}: ${Math.round(fill)}% capacity used`}
                 >{initials(member.name)}</div>
@@ -1365,13 +1452,13 @@ export default function App() {
             <div className="capacity-used-field">
               <div className="scale-heading">
                 <span className="field-label">Capacity Used</span>
-                <output>{used} / 10 pts</output>
+                <output>{used} / {settings.capacityPoints} pts</output>
               </div>
               <p className="field-hint">Ticket, temperature, and session-hour workload.</p>
-              <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={10} aria-valuenow={Math.min(used, 10)}>
+              <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={settings.capacityPoints} aria-valuenow={Math.min(used, settings.capacityPoints)}>
                 <span style={{ width: `${fill}%` }} />
               </div>
-              <div className="scale-labels capacity-labels"><span>0 pts</span><span>10 pts</span></div>
+              <div className="scale-labels capacity-labels"><span>0 pts</span><span>{settings.capacityPoints} pts</span></div>
             </div>
 
             <div className="session-hours-field">
@@ -1387,15 +1474,15 @@ export default function App() {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={sessionHours}
-                aria-valuetext={`${sessionHours} hours; 80-hour goal`}
+                aria-valuetext={`${sessionHours} hours; ${settings.sessionGoal}-hour goal`}
                 title="Session hours are set by the quarterly CSV import."
               >
                 <span className="hours-progress" style={{ width: `${sessionHours}%` }} />
-                <span className="goal-marker" tabIndex={0} aria-label="80-hour Key Performance Indicator goal" title="Key Performance Indicator: target 80 session hours per quarter.">
-                  <span className="goal-tooltip">Key Performance Indicator: target 80 session hours per quarter.</span>
+                <span className="goal-marker" style={{ left: `${settings.sessionGoal}%` }} tabIndex={0} aria-label={`${settings.sessionGoal}-hour Key Performance Indicator goal`} title={`Key Performance Indicator: target ${settings.sessionGoal} session hours per quarter.`}>
+                  <span className="goal-tooltip">Key Performance Indicator: target {settings.sessionGoal} session hours per quarter.</span>
                 </span>
               </div>
-              <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label">80 hrs goal</span><span>100 hrs</span></div>
+              <div className="scale-labels hours-labels"><span>0 hrs</span><span className="goal-label" style={{ left: `clamp(0px, ${settings.sessionGoal}%, calc(100% - 65px))` }}>{settings.sessionGoal} hrs goal</span><span>100 hrs</span></div>
             </div>
 
             <div className="engagement-heading">
@@ -1405,17 +1492,12 @@ export default function App() {
                 <button
                   type="button"
                   className="portfolio-toggle"
-                  aria-expanded={expandedMemberIds.has(member.id)}
+                  aria-expanded={portfolioOverrides[member.id] ?? settings.expandPortfolios}
                   aria-controls={`portfolio-customers-${member.id}`}
-                  aria-label={`${expandedMemberIds.has(member.id) ? "Hide" : "Show"} customers for ${member.name}`}
+                  aria-label={`${(portfolioOverrides[member.id] ?? settings.expandPortfolios) ? "Hide" : "Show"} customers for ${member.name}`}
                   disabled={isGeneratingReport}
-                  onClick={() => setExpandedMemberIds((current) => {
-                    const next = new Set(current);
-                    if (next.has(member.id)) next.delete(member.id);
-                    else next.add(member.id);
-                    return next;
-                  })}
-                >{expandedMemberIds.has(member.id) ? "Hide" : "Show"} customers ({assigned.length}) <ChevronDown size={14} aria-hidden="true" /></button>
+                  onClick={() => setPortfolioOverrides((current) => ({ ...current, [member.id]: !(current[member.id] ?? settings.expandPortfolios) }))}
+                >{(portfolioOverrides[member.id] ?? settings.expandPortfolios) ? "Hide" : "Show"} customers ({assigned.length}) <ChevronDown size={14} aria-hidden="true" /></button>
               </div>
               <div className="assignment-control">
                 <label className="field-label" htmlFor={`assign-${member.id}`}>Align a Customer</label>
@@ -1441,7 +1523,7 @@ export default function App() {
             </div>
             </div>
 
-            <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!expandedMemberIds.has(member.id)}>
+            <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!(portfolioOverrides[member.id] ?? settings.expandPortfolios)}>
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
               const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
@@ -1452,7 +1534,7 @@ export default function App() {
                   <div className="customer-top">
                     <div className="customer-media">
                       <div className="customer-avatar" title={customer.name}>
-                        {customer.image && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                        {customer.image && (isOnline || customer.image.startsWith("data:") || customer.image.startsWith("/")) && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
                         <span>{initials(customer.name)}</span>
                       </div>
                       <button
@@ -1467,9 +1549,9 @@ export default function App() {
                     <div className="customer-identity">
                       <div className="customer-name-row">
                         <span className="customer-name">{customer.name}</span>
-                        {renewalApproaching(customer.renewalDate) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
+                        {renewalApproaching(customer.renewalDate, settings.renewalDays) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
                       </div>
-                      <div className="customer-salesforce"><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} title="Open Salesforce sign-in in a new tab">Salesforce <ExternalLink size={12} aria-hidden="true" /></a></div>
+                      <div className="customer-salesforce"><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} aria-disabled={!isOnline} title={isOnline ? "Open Salesforce sign-in in a new tab" : "Salesforce requires an internet connection"} onClick={(event) => { if (!isOnline) { event.preventDefault(); showFeedback("Salesforce requires an internet connection."); } }}>Salesforce <ExternalLink size={12} aria-hidden="true" /></a></div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
@@ -1527,7 +1609,7 @@ export default function App() {
                         })}
                       </div>
                     </div>
-                    <p className="field-hint ticket-points">{ticketPoints(tickets)} workload pts</p>
+                    <p className="field-hint ticket-points">{ticketPoints(tickets, settings)} workload pts</p>
                   </div>
                 </div>
               );
@@ -1538,6 +1620,51 @@ export default function App() {
           </article>
         ))}
       </section>
+
+      {settingsOpen && (
+        <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
+          <form className="action-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onSubmit={(event) => {
+            event.preventDefault();
+            if (!validSettings(settingsDraft)) return;
+            const userId = authenticationRequired ? authSession?.user.id : legacyDataOwnerId;
+            try {
+              localStorage.setItem(userId ? `capacity-settings:${userId}` : "capacity-settings", JSON.stringify(settingsDraft));
+              if (settingsDraft.expandPortfolios !== settings.expandPortfolios) setPortfolioOverrides({});
+              setSettings(settingsDraft);
+              setSettingsOpen(false);
+              showFeedback("Dashboard settings saved.");
+            } catch {
+              showFeedback("Could not save dashboard settings in this browser.");
+            }
+          }}>
+            <span className="eyebrow">PREFERENCES</span>
+            <h2 id="settings-title">Settings</h2>
+            <fieldset className="settings-group"><legend>Theme</legend>
+              <div className="settings-colors">
+                <label htmlFor="settings-accent">Accent color <input id="settings-accent" type="color" value={settingsDraft.accentColor} onChange={(event) => setSettingsDraft((current) => ({ ...current, accentColor: event.target.value }))} /></label>
+                <label htmlFor="settings-background">Background color <input id="settings-background" type="color" value={settingsDraft.backgroundColor} onChange={(event) => setSettingsDraft((current) => ({ ...current, backgroundColor: event.target.value }))} /></label>
+              </div>
+            </fieldset>
+            <fieldset className="settings-group"><legend>Planning rules</legend>
+              <div className="settings-grid">
+                <NumberSetting id="settings-capacity" label="Capacity points per member" value={settingsDraft.capacityPoints} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, capacityPoints: value }))} />
+                <NumberSetting id="settings-estimate-min" label="Customer estimate minimum points" value={settingsDraft.estimateMinPoints} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, estimateMinPoints: value }))} />
+                <NumberSetting id="settings-estimate-max" label="Customer estimate maximum points" value={settingsDraft.estimateMaxPoints} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, estimateMaxPoints: value }))} />
+                <NumberSetting id="settings-session-point" label="Session point after hours" value={settingsDraft.sessionPointAfter} min={0} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionPointAfter: value }))} />
+                <NumberSetting id="settings-session-goal" label="Session goal (hours)" value={settingsDraft.sessionGoal} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionGoal: value }))} />
+                <NumberSetting id="settings-renewal" label="Renewal warning (days)" value={settingsDraft.renewalDays} min={1} max={365} onChange={(value) => setSettingsDraft((current) => ({ ...current, renewalDays: value }))} />
+                <NumberSetting id="settings-ticket-two" label="2 points starting at tickets" value={settingsDraft.ticketTwoStarts} min={2} max={9998} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketTwoStarts: value }))} />
+                <NumberSetting id="settings-ticket-three" label="3 points starting at tickets" value={settingsDraft.ticketThreeStarts} min={3} max={9999} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketThreeStarts: value }))} />
+                <NumberSetting id="settings-ticket-four" label="4 points starting at tickets" value={settingsDraft.ticketFourStarts} min={4} max={10000} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFourStarts: value }))} />
+              </div>
+              <p className="field-hint">Ticket thresholds must increase; zero tickets remain zero points.</p>
+            </fieldset>
+            <label className="settings-checkbox"><input type="checkbox" checked={settingsDraft.expandPortfolios} onChange={(event) => setSettingsDraft((current) => ({ ...current, expandPortfolios: event.target.checked }))} /> Expand customer portfolios by default</label>
+            {!validSettings(settingsDraft) && <p className="settings-error" role="alert">Enter values within the allowed ranges, use increasing ticket thresholds, and keep the estimate minimum at or below its maximum.</p>}
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setSettingsDraft({ ...defaultSettings })}>Reset defaults</button><button type="button" className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button type="submit" className="confirm-button" disabled={!validSettings(settingsDraft)}>Save settings</button></div>
+          </form>
+        </div>
+      )}
 
       {activeDialog === "move-customer" && (
         <div className="modal-backdrop">
@@ -1722,7 +1849,7 @@ export default function App() {
                   <h3>{report.name}</h3>
                   <p className="individual-report-summary">{report.body.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>
                   <img className="individual-report-image" src={report.image} alt={`${report.name} dashboard tile`} />
-                  <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => openIndividualEmailDraft(report)}>Open draft</button><button type="button" className="confirm-button" onClick={() => downloadIndividualReport(report)}>Download {report.name}</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive} onClick={() => saveIndividualReportToDrive(report)}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
+                  <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => openIndividualEmailDraft(report)}>Open draft</button><button type="button" className="confirm-button" onClick={() => downloadIndividualReport(report)}>Download {report.name}</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive || !isOnline} title={!isOnline ? "Cloud drive requires an internet connection" : undefined} onClick={() => saveIndividualReportToDrive(report)}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
                 </section>
               ))}</div>
             ) : (
@@ -1730,7 +1857,7 @@ export default function App() {
             )}
             {emailReport.teamImage && <img className="report-team-image" src={emailReport.teamImage} alt="Consolidated team capacity dashboard" />}
             {reportScope !== "several" && <div className="report-member-previews">{emailReport.memberImages.map((item) => <figure key={item.name}><img src={item.image} alt={`${item.name} dashboard tile`} /><figcaption>{item.name}</figcaption></figure>)}</div>}
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Email {emailReport.recipientEmail}</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive} onClick={saveReportToDrive}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Close</button><button type="button" className="cancel-button" onClick={openEmailDraft}>Email {emailReport.recipientEmail}</button><button type="button" className="confirm-button" onClick={downloadEmailReport}>Download report</button>{connectedDrive && <button type="button" className="drive-save-button" disabled={isSavingReportToDrive || !isOnline} title={!isOnline ? "Cloud drive requires an internet connection" : undefined} onClick={saveReportToDrive}>{isSavingReportToDrive ? "Saving…" : `Save to ${connectedDrive === "google" ? "Google Drive" : "OneDrive"}`}</button>}</div>
           </section>
         </div>
       )}
@@ -1742,8 +1869,8 @@ export default function App() {
             <h2 id="list-title">{listDialog === "members" ? "Team members" : "Customers"} <small>({listDialog === "members" ? members.length : customers.length})</small></h2>
             <ul>{listDialog === "members"
               ? members.map((member) => {
-                const used = memberWorkloadPoints(member, customers, quarter);
-                const available = Math.max(0, Math.round((1 - used / 10) * 100));
+                const used = memberWorkloadPoints(member, customers, quarter, settings);
+                const available = Math.max(0, Math.round((1 - used / settings.capacityPoints) * 100));
                 const customerCount = customers.filter((customer) => customer.memberId === member.id).length;
                 return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${member.name}`} title={`Edit ${member.name}`} onClick={() => openEditMemberDialog(member)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} title={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></div></li>;
               })
@@ -1760,7 +1887,7 @@ export default function App() {
             <span className="eyebrow">GLOBAL COVERAGE</span>
             <h2 id="map-title">Team member locations</h2>
             <div className="map-legend"><span><i className="map-legend-dot team" /> Team members</span><span><i className="map-legend-dot capacity" /> Availability above each pin</span></div>
-            <div ref={mapContainerRef} className="team-map-canvas" aria-label="Map showing team member locations" />
+            {isOnline ? <div ref={mapContainerRef} className="team-map-canvas" aria-label="Map showing team member locations" /> : <p className="auth-message" role="status">The map requires an internet connection.</p>}
             <p className="field-hint">Pins mark each member's state; connectors separate nearby pins. Customer accounts are not shown on this map.</p>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setMapOpen(false)}>Close map</button></div>
           </section>
