@@ -2,6 +2,8 @@
 
 Capacity planning for team members designated to specific customers for proactive and reactive support. Alignment Hub is an installable progressive web app (PWA); login is disabled by default and planning data is stored on the current device.
 
+See the [changelog](CHANGELOG.md) for notable project changes.
+
 ## Install And Offline
 
 Visit the deployed HTTPS site once while online, then use your browser's Install app option. On iPhone or iPad, use Safari's Share menu and choose Add to Home Screen. Supported browsers can also show an Install button in the dashboard. No terminal is needed for users.
