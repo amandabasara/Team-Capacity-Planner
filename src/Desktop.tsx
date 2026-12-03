@@ -57,7 +57,7 @@ export default function Desktop() {
 
   if (unlocked) return <DataErrorBoundary><Suspense fallback={<p>Loading app…</p>}><Dashboard storageOwnerId={null} /></Suspense></DataErrorBoundary>;
   return <main className="install-page"><section className="install-panel">
-    <img className="install-logo" src="/pwa-icon.svg" alt="" />
+    <img className="install-logo" src="/website-icon.svg" alt="" />
     <h1>{exists ? "Unlock Alignment Hub" : "Protect Alignment Hub"}</h1>
     <p>{exists ? "Enter your app passphrase to unlock local data." : "Create an app passphrase to encrypt local data. If you forget it, the data cannot be recovered without a separate snapshot backup."}</p>
     {Object.keys(legacy).length > 0 && <p role="status">{exists ? "An older unencrypted desktop copy remains on this device." : "Existing desktop data will be copied into the encrypted vault. The old unencrypted copy will remain on this device."} See the security instructions before removing it.</p>}

@@ -57,6 +57,45 @@ test("the public website shows only installation information", async ({ page, co
   await expect(page.locator(".member-card")).toHaveCount(0);
 });
 
+test("installed app icons match the website logo and are available offline", async ({ page, context }) => {
+  const response = await page.request.get("/manifest.webmanifest");
+  expect(response.ok()).toBe(true);
+  const manifest = await response.json() as { icons: { src: string; sizes: string; type: string }[] };
+  expect(manifest.icons).toEqual(expect.arrayContaining([
+    expect.objectContaining({ src: "app-icon-192.png", sizes: "192x192", type: "image/png" }),
+    expect.objectContaining({ src: "app-icon-512.png", sizes: "512x512", type: "image/png" }),
+  ]));
+  await page.goto("/");
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/app-icon-192.png");
+  await expect(page.getByText("Offline files are ready on this device.")).toBeVisible();
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  const differences = await page.evaluate(async () => {
+    const loadImage = async (src: string) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return image;
+    };
+    const logo = await loadImage("/website-icon.svg");
+    return Promise.all([192, 512].map(async (size) => {
+      const icon = await loadImage(`/app-icon-${size}.png`);
+      if (icon.naturalWidth !== size || icon.naturalHeight !== size) return Infinity;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const drawing = canvas.getContext("2d")!;
+      drawing.drawImage(logo, 0, 0, size, size);
+      const expected = drawing.getImageData(0, 0, size, size).data;
+      drawing.clearRect(0, 0, size, size);
+      drawing.drawImage(icon, 0, 0);
+      const actual = drawing.getImageData(0, 0, size, size).data;
+      return expected.reduce((sum, channel, index) => sum + Math.abs(channel - actual[index]), 0) / expected.length;
+    }));
+  });
+  for (const difference of differences) expect(difference).toBeLessThan(2);
+});
+
 test("desktop downloads only expose configured HTTPS links", async ({ page }) => {
   await page.goto("/");
   for (const [platform, configured] of [
@@ -434,6 +473,8 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
   const desktop = await electron.launch({ args: [".", `--user-data-dir=${profile}`] });
   try {
     const app = await desktop.firstWindow();
+    await expect(app.locator(".install-logo")).toHaveAttribute("src", "/website-icon.svg");
+    await expect.poll(() => app.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await app.getByLabel("App passphrase", { exact: true }).fill("desktop vault passphrase");
     await app.getByLabel("Confirm app passphrase").fill("desktop vault passphrase");
     await app.getByRole("button", { name: "Create encrypted vault" }).click();

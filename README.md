@@ -40,6 +40,8 @@ Vault setup shown with installed mode simulated in a browser.
 
 The browser app requires HTTPS, local browser storage, Web Crypto, service workers, and Web Locks. It can only be open in one window at a time. Browser storage is separate from the desktop app and from other browsers and devices. Clearing site data or uninstalling can remove the vault. If the passphrase is forgotten, its contents cannot be recovered without a separate snapshot.
 
+Existing installed icons may take time to refresh, depending on the browser and operating system. Do not clear site data or uninstall solely to refresh the icon; either can remove the vault.
+
 ### Set up the desktop vault
 
 1. Create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.

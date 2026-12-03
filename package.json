@@ -43,13 +43,13 @@
         "zip"
       ],
       "category": "public.app-category.productivity",
-      "icon": "public/pwa-512.png"
+      "icon": "public/app-icon-512.png"
     },
     "win": {
       "target": [
         "nsis"
       ],
-      "icon": "public/pwa-512.png"
+      "icon": "public/app-icon-512.png"
     }
   },
   "devDependencies": {
