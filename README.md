@@ -28,14 +28,6 @@ macOS may block this unsigned, unnotarized app. See [Apple's safety guidance](ht
 
 Windows may warn or block an unsigned app. The current Windows ZIP has not yet been tested on Windows; platform installation screens have not been captured.
 
-### Legacy browser app
-
-The legacy PWA is a separate installation with separate, **unencrypted** browser storage. Its dashboard is available only when the browser reports an offline connection. Prefer the desktop app for the encrypted vault.
-
-1. Visit [alignmenthub.app](https://alignmenthub.app) while online and wait for **Offline files are ready on this device**.
-2. In Chrome or Edge on a computer or Android, select **Install app** if shown, or use the browser's install option. On iPhone or iPad, open the site in Safari and choose **Share → Add to Home Screen**. Browser menus and availability vary.
-3. Open the installed app and disconnect from the internet before using the dashboard. Reconnect and allow it to update before going offline again.
-
 ### Set up the desktop vault
 
 1. Create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.

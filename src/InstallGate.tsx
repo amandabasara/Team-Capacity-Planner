@@ -3,11 +3,6 @@ import DataErrorBoundary from "./DataErrorBoundary";
 
 const Dashboard = lazy(() => import("./App"));
 
-type InstallPrompt = Event & {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-};
-
 function isStandalone() {
   return window.matchMedia("(display-mode: standalone)").matches
     || ("standalone" in navigator && navigator.standalone === true);
@@ -26,8 +21,6 @@ function desktopDownloadUrl(configured: string | undefined) {
 export default function InstallGate() {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [standalone, setStandalone] = useState(isStandalone);
-  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
-  const [installed, setInstalled] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
   const [offlineUnavailable, setOfflineUnavailable] = useState(() => !("serviceWorker" in navigator));
   const [selectedProfile, setSelectedProfile] = useState<string | null | undefined>(undefined);
@@ -39,14 +32,7 @@ export default function InstallGate() {
     const media = window.matchMedia("(display-mode: standalone)");
     const updateConnection = () => setOnline(navigator.onLine);
     const updateDisplay = () => setStandalone(isStandalone());
-    const offerInstall = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as InstallPrompt);
-    };
-    const onInstalled = () => {
-      setInstalled(true);
-      setInstallPrompt(null);
-    };
+    const suppressInstallPrompt = (event: Event) => event.preventDefault();
     let active = true;
     let readinessTimeout: number | undefined;
     if ("serviceWorker" in navigator) {
@@ -61,16 +47,14 @@ export default function InstallGate() {
     }
     window.addEventListener("online", updateConnection);
     window.addEventListener("offline", updateConnection);
-    window.addEventListener("beforeinstallprompt", offerInstall);
-    window.addEventListener("appinstalled", onInstalled);
+    window.addEventListener("beforeinstallprompt", suppressInstallPrompt);
     media.addEventListener("change", updateDisplay);
     return () => {
       active = false;
       window.clearTimeout(readinessTimeout);
       window.removeEventListener("online", updateConnection);
       window.removeEventListener("offline", updateConnection);
-      window.removeEventListener("beforeinstallprompt", offerInstall);
-      window.removeEventListener("appinstalled", onInstalled);
+      window.removeEventListener("beforeinstallprompt", suppressInstallPrompt);
       media.removeEventListener("change", updateDisplay);
     };
   }, []);
@@ -111,17 +95,6 @@ export default function InstallGate() {
             {(macDownloadUrl || windowsDownloadUrl) && <p>These desktop downloads are unsigned. Your computer may warn or block them; verify the source before opening.</p>}
             {windowsDownloadUrl && <p>The Windows build has not yet been tested on Windows.</p>}
             {downloadPageUrl ? <p><a href={downloadPageUrl} target="_blank" rel="noopener noreferrer">More desktop downloads</a></p> : downloadPageUrl === false && <p>The desktop download page link is misconfigured.</p>}
-            <p>Alternatively, install the legacy browser app and open it while offline. Its data is not protected by the desktop vault.</p>
-            {installPrompt && online && (
-              <button type="button" className="install-button" disabled={!offlineReady} onClick={async () => {
-                await installPrompt.prompt();
-                await installPrompt.userChoice;
-                setInstallPrompt(null);
-              }}>Install app</button>
-            )}
-            {installed && <p>Installation complete. Open the installed app and disconnect from the internet.</p>}
-            <p>On iPhone or iPad, use Safari’s Share menu and choose Add to Home Screen. In other browsers, use the browser’s Install app option.</p>
-            <p role="status">{offlineReady ? "Offline files are ready on this device." : offlineUnavailable ? "Offline files are not ready. Check your browser’s offline support and reload." : "Stay online until the offline files are ready."}</p>
           </>
         )}
       </section>

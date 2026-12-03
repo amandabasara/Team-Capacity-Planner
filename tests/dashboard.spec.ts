@@ -23,7 +23,16 @@ test("the public website shows only installation information", async ({ page, co
   await page.goto("/");
   await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
+  await expect(page.getByRole("button", { name: "Install app" })).toHaveCount(0);
+  await expect(page.getByText("legacy browser app")).toHaveCount(0);
+  await expect(page.getByText("Add to Home Screen")).toHaveCount(0);
+  expect(await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  })).toBe(true);
+  await expect(page.getByRole("button", { name: "Install app" })).toHaveCount(0);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
   await page.reload();
   await context.setOffline(true);
   await page.reload();
