@@ -80,7 +80,7 @@ export default function InstallGate() {
   return (
     <main className="install-page">
       <section className="install-panel">
-        <img className="install-logo" src="/pwa-icon.svg" alt="" />
+        <img className="install-logo" src="/website-icon.svg" alt="" />
         <h1>Alignment Hub</h1>
         {standalone ? (
           <>

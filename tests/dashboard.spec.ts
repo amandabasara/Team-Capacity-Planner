@@ -22,6 +22,9 @@ async function prepareInstalledApp(page: Page, context: BrowserContext) {
 test("the public website shows only installation information", async ({ page, context }) => {
   await page.goto("/");
   await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await expect(page.locator(".install-logo")).toHaveAttribute("src", "/website-icon.svg");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/website-icon.svg");
+  await expect.poll(() => page.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Install app" })).toHaveCount(0);
   await expect(page.getByText("legacy browser app")).toHaveCount(0);
@@ -37,6 +40,7 @@ test("the public website shows only installation information", async ({ page, co
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await expect.poll(() => page.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.locator(".member-card")).toHaveCount(0);
 });
 

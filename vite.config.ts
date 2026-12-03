@@ -9,7 +9,7 @@ export default defineConfig({
     name: 'copy-app-assets',
     apply: 'build',
     generateBundle() {
-      for (const file of ['capacity-scale.svg', 'map-pin.svg', 'stop-clock.svg', 'trash.svg', 'flag.svg', 'move.svg', 'green-check.svg', 'pwa-icon.svg', 'pwa-192.png', 'pwa-512.png']) {
+      for (const file of ['capacity-scale.svg', 'map-pin.svg', 'stop-clock.svg', 'trash.svg', 'flag.svg', 'move.svg', 'green-check.svg', 'pwa-icon.svg', 'website-icon.svg', 'pwa-192.png', 'pwa-512.png']) {
         this.emitFile({ type: 'asset', fileName: file, source: readFileSync(new URL(`./public/${file}`, import.meta.url)) })
       }
     },
@@ -30,7 +30,7 @@ export default defineConfig({
       ],
     },
     workbox: {
-      globPatterns: ['**/*.{js,css,html,woff,woff2}', 'capacity-scale.svg', 'map-pin.svg', 'stop-clock.svg', 'trash.svg', 'flag.svg', 'move.svg', 'green-check.svg', 'pwa-icon.svg', 'pwa-192.png', 'pwa-512.png'],
+      globPatterns: ['**/*.{js,css,html,woff,woff2}', 'capacity-scale.svg', 'map-pin.svg', 'stop-clock.svg', 'trash.svg', 'flag.svg', 'move.svg', 'green-check.svg', 'pwa-icon.svg', 'website-icon.svg', 'pwa-192.png', 'pwa-512.png'],
     },
   })],
 })
