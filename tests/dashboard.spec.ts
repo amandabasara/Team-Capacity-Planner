@@ -5,18 +5,32 @@ import { createServer } from "node:http";
 async function prepareInstalledApp(page: Page, context: BrowserContext) {
   await page.addInitScript(() => {
     const originalMatchMedia = window.matchMedia.bind(window);
+    let standalone = true;
+    window.addEventListener("test-toggle-standalone", () => { standalone = !standalone; });
     window.matchMedia = (query) => {
       const result = originalMatchMedia(query);
-      if (query === "(display-mode: standalone)") Object.defineProperty(result, "matches", { value: true });
+      if (query === "(display-mode: standalone)") {
+        Object.defineProperty(result, "matches", { get: () => standalone });
+        window.addEventListener("test-toggle-standalone", () => result.dispatchEvent(new Event("change")));
+      }
       return result;
     };
   });
   await page.goto("/");
-  await expect(page.getByText("Disconnect from the internet")).toBeVisible();
-  await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
+  await expect(page.getByRole("heading", { name: "Protect Alignment Hub" })).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.getByLabel("App passphrase", { exact: true }).fill("browser vault passphrase");
+  await page.getByLabel("Confirm app passphrase").fill("browser vault passphrase");
+  await page.getByRole("button", { name: "Create encrypted vault" }).click();
+  await expect(page.getByRole("heading", { name: "Protect Alignment Hub" })).toHaveCount(0);
   await context.setOffline(true);
+}
+
+async function unlockBrowserVault(page: Page) {
+  await page.getByLabel("App passphrase", { exact: true }).fill("browser vault passphrase");
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
 }
 
 test("the public website shows only installation information", async ({ page, context }) => {
@@ -26,16 +40,13 @@ test("the public website shows only installation information", async ({ page, co
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/website-icon.svg");
   await expect.poll(() => page.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Install app" })).toHaveCount(0);
-  await expect(page.getByText("legacy browser app")).toHaveCount(0);
-  await expect(page.getByText("Add to Home Screen")).toHaveCount(0);
+  await expect(page.getByText("encrypted local vault")).toBeVisible();
   expect(await page.evaluate(() => {
     const event = new Event("beforeinstallprompt", { cancelable: true });
     window.dispatchEvent(event);
     return event.defaultPrevented;
   })).toBe(true);
-  await expect(page.getByRole("button", { name: "Install app" })).toHaveCount(0);
-  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
   await page.reload();
   await context.setOffline(true);
   await page.reload();
@@ -77,7 +88,9 @@ test("the installed app keeps local planning and reports offline", async ({ page
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator("#settings-capacity").fill("20");
   await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
   await page.reload();
+  await unlockBrowserVault(page);
   await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
   await expect(page.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
   await page.getByRole("button", { name: "Generate email report" }).click();
@@ -93,10 +106,171 @@ test("the installed app keeps local planning and reports offline", async ({ page
   await page.getByRole("button", { name: "Close map" }).click();
   await expect(page.getByRole("link", { name: /Report a Problem/ })).toHaveAttribute("target", "_blank");
   await context.setOffline(false);
-  await expect(page.getByText("Disconnect from the internet")).toBeVisible();
-  await expect(page.locator(".member-card")).toHaveCount(0);
+  await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
   await context.setOffline(true);
   await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
+});
+
+test("browser vault encrypts local data, locks on reload, and blocks outgoing requests", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  await context.setOffline(false);
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Private Browser Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await expect(page.getByText("Private Browser Member", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+
+  const contents = await page.evaluate(async () => {
+    const request = indexedDB.open("alignment-hub-vault");
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const get = db.transaction("data").objectStore("data").get("vault");
+    const result = await new Promise<string>((resolve, reject) => {
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+    });
+    db.close();
+    return { envelope: result, legacy: localStorage.getItem("capacity-members") };
+  });
+  expect(contents.envelope).not.toContain("Private Browser Member");
+  expect(contents.legacy).toBeNull();
+  let requests = 0;
+  await page.route("https://example.com/**", async (route) => { requests++; await route.abort(); });
+  expect(await page.evaluate(() => fetch("https://example.com/private").then(() => true, () => false))).toBe(false);
+  expect(requests).toBe(0);
+
+  await page.reload();
+  await page.getByLabel("App passphrase", { exact: true }).fill("incorrect passphrase");
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("incorrect");
+  await page.evaluate(async (original) => {
+    const request = indexedDB.open("alignment-hub-vault");
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const envelope = JSON.parse(original);
+    envelope.ciphertext = `${envelope.ciphertext[0] === "A" ? "B" : "A"}${envelope.ciphertext.slice(1)}`;
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction("data", "readwrite");
+      transaction.objectStore("data").put(JSON.stringify(envelope), "vault");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+    db.close();
+  }, contents.envelope);
+  await unlockBrowserVault(page);
+  await expect(page.getByRole("alert")).toContainText("damaged");
+  await page.evaluate(async (original) => {
+    const request = indexedDB.open("alignment-hub-vault");
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction("data", "readwrite");
+      transaction.objectStore("data").put(original, "vault");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+    db.close();
+  }, contents.envelope);
+  await unlockBrowserVault(page);
+  await expect(page.getByText("Private Browser Member", { exact: true }).first()).toBeVisible();
+});
+
+test("browser vault prevents concurrent writers and reports failed saves", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  await context.setOffline(false);
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  const second = await context.newPage();
+  await second.addInitScript(() => {
+    const original = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const result = original(query);
+      if (query === "(display-mode: standalone)") Object.defineProperty(result, "matches", { value: true });
+      return result;
+    };
+  });
+  await second.goto("/");
+  await unlockBrowserVault(second);
+  await expect(second.getByRole("alert")).toContainText("already open");
+  await second.close();
+
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+  });
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Unsaved Browser Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Could not save your changes");
+  await expect(page.getByText("Unsaved Browser Member", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot backup passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot backup passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  expect((await download).suggestedFilename()).toBe("alignment-hub-snapshot.ahsnapshot");
+});
+
+test("importing a snapshot replaces encrypted browser data only after it is saved", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  const addMember = async (name: string) => {
+    await page.getByRole("button", { name: "Add team member" }).click();
+    await page.locator("#new-member-name").fill(name);
+    await page.locator("#new-member-state").selectOption({ label: "Florida" });
+    await page.locator("#new-member-timezone").selectOption("America/New_York");
+    await page.getByRole("button", { name: "Add member", exact: true }).click();
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  };
+  await addMember("Browser Backup Member");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot backup passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot backup passphrase");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const snapshot = await (await downloadPromise).path();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await addMember("Browser Later Member");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles(snapshot);
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot backup passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await expect(page.getByText("Browser Backup Member", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Browser Later Member", { exact: true })).toHaveCount(0);
+});
+
+test("pending encrypted writes finish before the vault closes", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    const gate = new Promise<void>((resolve) => window.addEventListener("test-release-save", () => resolve(), { once: true }));
+    crypto.subtle.encrypt = async (...args) => { await gate; return encrypt(...args); };
+  });
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Pending Browser Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await expect(page.getByText("Saving encrypted data…")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("test-toggle-standalone")));
+  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("test-release-save")));
+  await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).held?.some((lock) => lock.name === "alignment-hub-browser-vault"))).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("test-toggle-standalone")));
+  await unlockBrowserVault(page);
+  await expect(page.getByText("Pending Browser Member", { exact: true }).first()).toBeVisible();
 });
 
 test("previous account data remains available offline", async ({ page, context }) => {
@@ -141,6 +315,7 @@ test("multiple legacy datasets remain separately accessible", async ({ page, con
   expect(JSON.parse(preserved[0]!)[0].name).toBe("Account Member");
   expect(JSON.parse(preserved[1]!)[0].name).toBe("Other Member");
   await page.reload();
+  await unlockBrowserVault(page);
   await page.getByRole("button", { name: "Account old-account" }).click();
   await expect(page.getByText("Account Member", { exact: true }).first()).toBeVisible();
 });

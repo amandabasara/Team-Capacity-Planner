@@ -126,7 +126,7 @@ export async function decryptSnapshot(contents: string, password: string): Promi
   }
 }
 
-export function saveSnapshot(snapshot: Snapshot, ownerId: string | null): void {
+export function saveSnapshot(snapshot: Snapshot, ownerId: string | null): void | Promise<void> {
   const suffix = ownerId ? `:${ownerId}` : "";
   const values: Record<string, string> = {
     [`capacity-members${suffix}`]: JSON.stringify(snapshot.members),
@@ -134,5 +134,5 @@ export function saveSnapshot(snapshot: Snapshot, ownerId: string | null): void {
     [`capacity-settings${suffix}`]: JSON.stringify(snapshot.settings),
     [`capacity-view${suffix}`]: JSON.stringify(snapshot.view),
   };
-  storage.setMany(values);
+  return storage.setMany(values);
 }

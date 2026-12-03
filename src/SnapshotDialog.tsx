@@ -42,13 +42,16 @@ export default function SnapshotDialog({ snapshot, ownerId, onClose }: { snapsho
     }
   }
 
-  function importSnapshot() {
+  async function importSnapshot() {
     if (!pending) return;
+    setBusy(true);
     try {
-      saveSnapshot(pending, ownerId);
+      await saveSnapshot(pending, ownerId);
       window.location.reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The snapshot could not be imported.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -74,7 +77,7 @@ export default function SnapshotDialog({ snapshot, ownerId, onClose }: { snapsho
         {message && <p role="status">{message}</p>}
         <div className="modal-actions">
           <button type="button" className="cancel-button" disabled={busy} onClick={onClose}>Cancel</button>
-          {pending ? <button type="button" className="confirm-button" onClick={importSnapshot}>Replace current data</button> : <button type="submit" className="confirm-button" disabled={busy}>{busy ? "Working…" : mode === "export" ? "Download encrypted snapshot" : "Unlock snapshot"}</button>}
+          {pending ? <button type="button" className="confirm-button" disabled={busy} onClick={() => { void importSnapshot(); }}>Replace current data</button> : <button type="submit" className="confirm-button" disabled={busy}>{busy ? "Working…" : mode === "export" ? "Download encrypted snapshot" : "Unlock snapshot"}</button>}
         </div>
       </form>
     </div>

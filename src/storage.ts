@@ -1,3 +1,5 @@
+import type { BrowserVault } from "./browserVault";
+
 type DesktopVault = {
   status: () => Promise<boolean>;
   initialize: (password: string, data: Record<string, string>) => Promise<void>;
@@ -10,12 +12,18 @@ declare global {
   interface Window { desktopVault?: DesktopVault }
 }
 
+let browserVault: BrowserVault | null = null;
+
 export const storage = {
+  useBrowserVault(vault: BrowserVault | null) {
+    browserVault = vault;
+  },
   getItem(key: string) {
-    return window.desktopVault ? window.desktopVault.getItem(key) : localStorage.getItem(key);
+    return window.desktopVault ? window.desktopVault.getItem(key) : browserVault ? browserVault.getItem(key) : localStorage.getItem(key);
   },
   setItem(key: string, value: string) {
     if (window.desktopVault) window.desktopVault.setItems({ [key]: value });
+    else if (browserVault) return browserVault.setItems({ [key]: value });
     else localStorage.setItem(key, value);
   },
   setMany(values: Record<string, string>) {
@@ -23,6 +31,7 @@ export const storage = {
       window.desktopVault.setItems(values);
       return;
     }
+    if (browserVault) return browserVault.setItems(values);
     const backups = Object.fromEntries(Object.keys(values).map((key) => [key, localStorage.getItem(key)]));
     try {
       for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);

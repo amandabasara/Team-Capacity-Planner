@@ -1,6 +1,6 @@
 # Alignment Hub
 
-Alignment Hub is an offline capacity planner for macOS and Windows. The desktop app works with Wi-Fi on or off; its dashboard stores data locally in a passphrase-protected vault.
+Alignment Hub is a local capacity planner for macOS and Windows. The installed browser app and desktop app work with Wi-Fi on or off and store dashboard data locally in passphrase-protected vaults.
 
 ![Desktop dashboard with fictional team and customer data](docs/screenshots/desktop-dashboard.png)
 
@@ -28,6 +28,18 @@ macOS may block this unsigned, unnotarized app. See [Apple's safety guidance](ht
 
 Windows may warn or block an unsigned app. The current Windows ZIP has not yet been tested on Windows; platform installation screens have not been captured.
 
+### Installed browser app
+
+1. Visit [alignmenthub.app](https://alignmenthub.app) while online and wait for **Offline files are ready on this device**.
+2. Select **Install browser app** if shown. Otherwise use the browser's install menu; on macOS Safari, choose **File → Add to Dock**. Availability varies by browser and version.
+3. Open the installed app and create an app passphrase of at least 12 characters. The dashboard works with Wi-Fi on or off. Wait for saving to finish before closing it and export an encrypted snapshot as a backup.
+
+![Browser vault setup screen](docs/screenshots/browser-vault.png)
+
+Vault setup shown with installed mode simulated in a browser.
+
+The browser app requires HTTPS, local browser storage, Web Crypto, service workers, and Web Locks. It can only be open in one window at a time. Browser storage is separate from the desktop app and from other browsers and devices. Clearing site data or uninstalling can remove the vault. If the passphrase is forgotten, its contents cannot be recovered without a separate snapshot.
+
 ### Set up the desktop vault
 
 1. Create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.
@@ -53,15 +65,16 @@ Snapshots include members, customers, images, planning settings, the selected qu
 ## Security and privacy
 
 - The desktop vault and snapshots use AES-256-GCM and PBKDF2-SHA-256 with 600,000 iterations and random salts and IVs. The app does not send passphrases to a server. Encryption protects stored files, not a compromised or unlocked device.
+- The installed browser app uses an encrypted IndexedDB vault with the same algorithms and iteration count. Its content security policy blocks application network connections; app files and updates can still be fetched from the website, and external links and email drafts use other apps. Installed-mode detection is not a security boundary: anyone can inspect or change downloaded code, and a compromised browser or website can expose unlocked data. Use a trusted browser and device.
 - Enable **FileVault** on macOS or **BitLocker/device encryption** on Windows, protect your operating-system account, and keep encrypted backups. Data is accessible in memory while the app is unlocked; reports, email drafts, screenshots, system swap, and backups may contain plaintext.
 - The desktop renderer blocks HTTP, HTTPS, and WebSocket requests. External links open in the system browser; email drafts open in the configured mail app. Those programs may use the network and expose information you choose to share.
 - Snapshots authenticate their contents against modification, but do not identify their sender. A recipient who knows the passphrase can create another valid snapshot. Share passphrases separately and verify the sender using a trusted channel.
 - Older desktop versions stored data unencrypted. When a vault is first created, their data is copied into it **without deleting the old copy**. After verifying the vault and an encrypted backup, close the app and review the old `Local Storage/leveldb` directory under the app data folder (`~/Library/Application Support/team-capacity` on macOS or `%APPDATA%\team-capacity` on Windows). Removing that legacy directory does not guarantee secure erasure from disks, backups, or copies.
-- The legacy PWA still stores its data in browser storage without app-level encryption. Clearing site data, deleting the installation, or browser storage restrictions can delete or isolate it.
+- When a browser vault is created, legacy browser datasets are copied into it **without deleting their unencrypted originals**. Verify each dataset and export an encrypted snapshot before addressing those originals. Do not clear all site data to remove the originals: that can also delete the encrypted vault and offline app.
 
 ## Migrate from the legacy PWA
 
-Open the installed PWA online and allow it to update, then disconnect. Select the desired local profile, export a snapshot, and import it into the desktop app. The PWA and desktop app have separate storage; multiple PWA profiles must be exported separately. The PWA dashboard remains hidden while the browser reports an online connection, but this check is not a security boundary.
+Open the installed PWA online and allow it to update. Create a browser vault to copy existing local datasets, select the desired profile, export a snapshot, and import it into the desktop app. The browser and desktop apps have separate storage; multiple profiles must be exported separately. The original unencrypted data remains in browser storage until you address it separately.
 
 ## Dashboard
 

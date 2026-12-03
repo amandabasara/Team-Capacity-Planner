@@ -424,15 +424,20 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   }, [settingsOpen]);
 
   useEffect(() => {
-    storage.setItem(legacyDataOwnerId ? `capacity-members:${legacyDataOwnerId}` : "capacity-members", JSON.stringify(members));
+    const saved = storage.setItem(legacyDataOwnerId ? `capacity-members:${legacyDataOwnerId}` : "capacity-members", JSON.stringify(members));
+    if (saved) void saved.catch((error: unknown) => console.error("Could not save members:", error));
   }, [members, legacyDataOwnerId]);
 
   useEffect(() => {
-    storage.setItem(legacyDataOwnerId ? `capacity-customers:${legacyDataOwnerId}` : "capacity-customers", JSON.stringify(customers));
+    const saved = storage.setItem(legacyDataOwnerId ? `capacity-customers:${legacyDataOwnerId}` : "capacity-customers", JSON.stringify(customers));
+    if (saved) void saved.catch((error: unknown) => console.error("Could not save customers:", error));
   }, [customers, legacyDataOwnerId]);
 
   useEffect(() => {
-    if (!isGeneratingReport) storage.setItem(viewKey, JSON.stringify({ quarter, portfolioOverrides }));
+    if (!isGeneratingReport) {
+      const saved = storage.setItem(viewKey, JSON.stringify({ quarter, portfolioOverrides }));
+      if (saved) void saved.catch((error: unknown) => console.error("Could not save the dashboard view:", error));
+    }
   }, [quarter, portfolioOverrides, isGeneratingReport, viewKey]);
 
   useEffect(() => {
@@ -1217,12 +1222,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       {snapshotOpen && <SnapshotDialog snapshot={{ version: 1, members, customers, settings, view: { quarter, portfolioOverrides } }} ownerId={legacyDataOwnerId} onClose={() => setSnapshotOpen(false)} />}
       {settingsOpen && (
         <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
-          <form className="action-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onSubmit={(event) => {
+          <form className="action-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onSubmit={async (event) => {
             event.preventDefault();
             if (!validSettings(settingsDraft)) return;
             const userId = legacyDataOwnerId;
             try {
-              storage.setItem(userId ? `capacity-settings:${userId}` : "capacity-settings", JSON.stringify(settingsDraft));
+              await storage.setItem(userId ? `capacity-settings:${userId}` : "capacity-settings", JSON.stringify(settingsDraft));
               if (settingsDraft.expandPortfolios !== settings.expandPortfolios) setPortfolioOverrides({});
               setSettings(settingsDraft);
               setSettingsOpen(false);
