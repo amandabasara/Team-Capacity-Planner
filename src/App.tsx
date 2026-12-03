@@ -3,7 +3,7 @@ import { useRef } from "react";
 import type { CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { toPng } from "html-to-image";
-import { ChartNoAxesCombined, ChevronDown, ExternalLink, NotebookText, Pencil, Settings, UsersRound } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, ExternalLink, Hash, NotebookText, Pencil, Settings, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { feature } from "topojson-client";
@@ -53,16 +53,6 @@ type ReportSnapshot = {
 
 const now = new Date();
 const statesTopology: Topology = JSON.parse(statesJson);
-const defaultSalesforceUrl = "https://login.salesforce.com/";
-function salesforceSignInUrl() {
-  try {
-    const url = new URL(import.meta.env.VITE_SALESFORCE_SSO_URL || defaultSalesforceUrl);
-    return url.protocol === "https:" ? url.href : defaultSalesforceUrl;
-  } catch {
-    return defaultSalesforceUrl;
-  }
-}
-const salesforceSsoUrl = salesforceSignInUrl();
 const currentQuarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
 const quarters = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
   .flatMap((year) => [1, 2, 3, 4].map((q) => `${year}-Q${q}`));
@@ -247,6 +237,15 @@ function matchCustomer(accountName: string, customers: Customer[]) {
   return ranked[0].customer;
 }
 
+function validSlackUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadMembers(key = "capacity-members") {
   const saved = readSaved<Member[]>(key, []);
   return saved.map((member) => {
@@ -422,6 +421,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
   const [newCustomerImage, setNewCustomerImage] = useState("");
   const [newCustomerRenewalDate, setNewCustomerRenewalDate] = useState("");
+  const [newCustomerSlackUrl, setNewCustomerSlackUrl] = useState("");
+  const [customerUrlError, setCustomerUrlError] = useState("");
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [movingCustomerId, setMovingCustomerId] = useState("");
   const [moveToMemberId, setMoveToMemberId] = useState("");
@@ -806,6 +807,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setNewCustomerPrograms([]);
     setNewCustomerImage("");
     setNewCustomerRenewalDate("");
+    setNewCustomerSlackUrl("");
+    setCustomerUrlError("");
     setActiveDialog("add-customer");
   }
 
@@ -826,6 +829,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setNewCustomerPrograms(customer.programs ?? []);
     setNewCustomerImage(customer.image);
     setNewCustomerRenewalDate(customer.renewalDate ?? "");
+    setNewCustomerSlackUrl(customer.slackUrl ?? "");
+    setCustomerUrlError("");
     setListDialog(null);
     setActiveDialog("add-customer");
   }
@@ -1250,6 +1255,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!(portfolioOverrides[member.id] ?? settings.expandPortfolios)}>
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
+              const slackUrl = customer.slackUrl ? validSlackUrl(customer.slackUrl) : null;
               const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
               const ticketAxisMaximum = Math.max(2, ...monthlyTickets.map((month) => month.count));
               const ticketAxisMiddle = Math.ceil(ticketAxisMaximum / 2);
@@ -1275,12 +1281,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                         <span className="customer-name">{customer.name}</span>
                         {renewalApproaching(customer.renewalDate, settings.renewalDays) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
                       </div>
-                      <div className="customer-salesforce"><a className="salesforce-link" href={salesforceSsoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce sign-in for ${customer.name}`} title="Opens in a browser; requires an internet connection">Salesforce <ExternalLink size={12} aria-hidden="true" /></a></div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
                           : "Active Engagement"}
                       </span>
+                      {slackUrl ? <a className="customer-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={14} aria-hidden="true" /> Slack</a> : customer.slackUrl ? <span className="settings-error">Invalid Slack channel URL. Edit this customer to fix it.</span> : null}
                           {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
                           {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
                           <button type="button" className="customer-notes-button" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}>Notes ({customer.notes?.length ?? 0})</button>
@@ -1552,12 +1558,17 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="add-customer-title" onSubmit={(event) => {
             event.preventDefault();
             if (!newCustomer.trim()) return;
+            const slackUrl = newCustomerSlackUrl.trim();
+            if (slackUrl && !validSlackUrl(slackUrl)) {
+              setCustomerUrlError("Enter a valid HTTPS URL without embedded credentials.");
+              return;
+            }
             if (editingCustomerId) {
-              setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined } : customer));
+              setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined } : customer));
             } else setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
               memberId: "", temperature: 3, temperatureScale: 5, tickets: {}, programs: newCustomerPrograms,
-              renewalDate: newCustomerRenewalDate || undefined,
+              renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
@@ -1582,6 +1593,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             </div>
             <label className="field-label" htmlFor="new-customer-renewal">Renewal date (optional)</label>
             <input id="new-customer-renewal" type="date" value={newCustomerRenewalDate} onChange={(event) => setNewCustomerRenewalDate(event.target.value)} />
+            <label className="field-label" htmlFor="new-customer-slack">Slack channel URL (optional)</label>
+            <input id="new-customer-slack" type="text" inputMode="url" placeholder="https://…" value={newCustomerSlackUrl} aria-invalid={!!customerUrlError} aria-describedby={customerUrlError ? "customer-slack-error" : undefined} onChange={(event) => { setNewCustomerSlackUrl(event.target.value); setCustomerUrlError(""); }} />
+            {customerUrlError && <p id="customer-slack-error" className="settings-error" role="alert">{customerUrlError}</p>}
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>

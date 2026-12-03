@@ -122,6 +122,8 @@ test("customer notes persist, copy, export, and survive snapshots", async ({ pag
   });
   await expect(page.getByRole("button", { name: "Export all customer notes (.txt)" })).toBeDisabled();
   await page.getByRole("button", { name: "Show customers for Notes Member" }).click();
+  await expect(page.getByRole("link", { name: /Salesforce/i })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Report a Problem" })).toBeVisible();
   await page.getByRole("button", { name: "Notes for Assigned Example" }).click();
   let dialog = page.getByRole("dialog", { name: "Assigned Example" });
   await dialog.getByLabel("New note").fill("First note\nSecond line");
@@ -394,6 +396,85 @@ test("ticket thresholds use whole-point tiers and on-call applies to existing me
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByLabel("2 points starting at tickets", { exact: true })).toHaveValue("8");
   await expect(page.getByLabel("5 points starting at tickets", { exact: true })).toHaveValue("38");
+});
+
+test("customer Slack links can be added, edited, removed, and restored", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Link Member", role: "Designated Support Engineer", quarterlyHours: {} }]));
+  });
+  await prepareInstalledApp(page, context);
+  await page.getByRole("button", { name: "Add customer", exact: true }).click();
+  let dialog = page.getByRole("dialog", { name: "Add customer" });
+  await dialog.getByLabel("Customer name").fill("Link Customer");
+  await dialog.getByLabel("Slack channel URL (optional)").fill("http://example.slack.com/archives/C123");
+  await dialog.getByRole("button", { name: "Add customer", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("valid HTTPS URL");
+  await dialog.getByLabel("Slack channel URL (optional)").fill("https://example.slack.com/archives/C123");
+  await dialog.getByRole("button", { name: "Add customer", exact: true }).click();
+  await page.getByLabel("Align a Customer").selectOption({ label: "Link Customer" });
+  await page.getByRole("button", { name: "Confirm alignment", exact: true }).click();
+  await page.getByRole("button", { name: "Show customers for Link Member" }).click();
+  const link = page.getByRole("link", { name: "Open Slack channel for Link Customer" });
+  await expect(link).toHaveAttribute("href", "https://example.slack.com/archives/C123");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+  const editCustomer = async () => {
+    await page.getByRole("button", { name: /CUSTOMERS/ }).click();
+    await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Edit Link Customer" }).click();
+    return page.getByRole("dialog", { name: "Edit customer" });
+  };
+  dialog = await editCustomer();
+  await expect(dialog.getByLabel("Slack channel URL (optional)")).toHaveValue("https://example.slack.com/archives/C123");
+  await dialog.getByLabel("Slack channel URL (optional)").fill("https://user:pass@example.slack.com/archives/C456");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("without embedded credentials");
+  await dialog.getByLabel("Slack channel URL (optional)").fill("https://app.slack.com/client/T123/C456");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
+
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("radio", { name: /Customer data only/ }).check();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const snapshot = await readFile(await (await download).path());
+  expect(snapshot.toString()).not.toContain("C456");
+  const data = await decryptSnapshot(snapshot.toString(), "snapshot passphrase");
+  if (data.version !== 2 || data.kind !== "customers") throw new Error("Expected customer data.");
+  expect(data.customers[0].slackUrl).toBe("https://app.slack.com/client/T123/C456");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  dialog = await editCustomer();
+  await dialog.getByLabel("Slack channel URL (optional)").clear();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(link).toHaveCount(0);
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles({ name: "customers.ahsnapshot", mimeType: "application/json", buffer: snapshot });
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
+  const unsafe = await encryptSnapshot({ ...data, customers: [{ ...data.customers[0], slackUrl: "javascript:alert(1)" }] }, "snapshot passphrase");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles({ name: "unsafe.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(unsafe) });
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await expect(link).toHaveCount(0);
+  await expect(page.getByText("Invalid Slack channel URL. Edit this customer to fix it.")).toBeVisible();
 });
 
 test("quarterly session hours and ticket counts can be edited and reset on dashboard cards", async ({ page, context }) => {

@@ -35,6 +35,7 @@ const customerSchema = z.object({
   supportPrograms: z.array(z.string()).optional(),
   backupCoverageTimezone: z.string().optional(),
   flagged: z.boolean().optional(),
+  slackUrl: z.string().optional(),
   notes: z.array(customerNoteSchema).optional(),
 }).passthrough().refine((customer) => customer.temperatureScale !== 5
   || (Number.isInteger(customer.temperature) && customer.temperature >= 1 && customer.temperature <= 5));
