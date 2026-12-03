@@ -4,12 +4,43 @@ Alignment Hub is an offline capacity planner for macOS and Windows. The desktop 
 
 ![Desktop dashboard with fictional team and customer data](docs/screenshots/desktop-dashboard.png)
 
-## Get started
+## Install Alignment Hub
 
-1. Download a trusted desktop release when one is published. macOS supports Apple Silicon and Intel builds; Windows builds target x64. Unsigned builds may be blocked or show operating-system warnings.
-2. Open the app and create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.
-3. Add team members and customers. The app unlocks using the same passphrase whenever its window is reopened or reloaded.
-4. Export an encrypted snapshot as a backup. If you forget the app passphrase, the vault cannot be recovered; there is no password reset.
+The desktop app works with Wi-Fi on or off. The free desktop downloads are unsigned and not notarized: operating systems may warn or block them, and they cannot verify the publisher. Only open files whose source you trust.
+
+![Installation page with example desktop download links](docs/screenshots/install-page.png)
+
+*Installation page shown with example links for demonstration; this does not indicate that releases are published.*
+
+### macOS desktop
+
+1. Visit [alignmenthub.app](https://alignmenthub.app) and select **Download for macOS**. The universal build supports Apple Silicon and Intel Macs.
+2. Open the downloaded ZIP and drag **Alignment Hub** into **Applications**. Open it from Applications.
+3. Create an app passphrase as described below. Keep Wi-Fi on or off as you prefer.
+
+macOS may block this unsigned, unnotarized app. See [Apple's safety guidance](https://support.apple.com/en-us/102445); do not override a warning unless you are certain of the source and accept the risk.
+
+### Windows desktop
+
+1. Visit [alignmenthub.app](https://alignmenthub.app) and select **Download for Windows**. The portable ZIP targets 64-bit Windows.
+2. Extract the entire ZIP to a folder, then open **Alignment Hub.exe** from that folder. Keep the other extracted files alongside it.
+3. Create an app passphrase as described below. Keep Wi-Fi on or off as you prefer.
+
+Windows may warn or block an unsigned app. The current Windows ZIP has not yet been tested on Windows; platform installation screens have not been captured.
+
+### Legacy browser app
+
+The legacy PWA is a separate installation with separate, **unencrypted** browser storage. Its dashboard is available only when the browser reports an offline connection. Prefer the desktop app for the encrypted vault.
+
+1. Visit [alignmenthub.app](https://alignmenthub.app) while online and wait for **Offline files are ready on this device**.
+2. In Chrome or Edge on a computer or Android, select **Install app** if shown, or use the browser's install option. On iPhone or iPad, open the site in Safari and choose **Share → Add to Home Screen**. Browser menus and availability vary.
+3. Open the installed app and disconnect from the internet before using the dashboard. Reconnect and allow it to update before going offline again.
+
+### Set up the desktop vault
+
+1. Create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.
+2. Add team members and customers. The app unlocks using the same passphrase whenever its window is reopened or reloaded.
+3. Export an encrypted snapshot as a backup. If you forget the app passphrase, the vault cannot be recovered; there is no password reset.
 
 ![Creating the encrypted desktop vault](docs/screenshots/desktop-vault.png)
 
@@ -67,12 +98,27 @@ Maya Example,24,2026-Q4
 
 Use Node.js 22.12 or newer. `npm run desktop:dist` builds DMG/ZIP files on macOS or a Windows installer on Windows into `release/`. The manual **Build desktop applications** GitHub Actions workflow builds macOS universal and Windows x64 artifacts. It does not publish them.
 
-Unsigned workflow builds are for testing only. To prepare a trusted release:
+### Publish free unsigned downloads
 
-1. Obtain an Apple Developer ID Application certificate and notarization credentials, and a Windows code-signing certificate. Costs and provider requirements apply.
-2. Create the `release-signing` GitHub Actions environment and restrict its allowed branches and reviewers where supported. Add environment secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK`, and `WIN_CSC_KEY_PASSWORD` as described in [electron-builder's signing documentation](https://www.electron.build/docs/features/code-signing/). Never commit certificates or passwords.
-3. Run the workflow with **signed** enabled. It requires the secrets, forces signing, and verifies the macOS signature/notarization and Windows signatures before uploading artifacts. Verify the artifacts on both platforms before publishing.
-4. Host the verified downloads somewhere intended users can access. This repository is private, so its GitHub releases are not public. Set `VITE_DESKTOP_DOWNLOAD_URL` to the public HTTPS download page at build time, then deploy `dist/` to an HTTPS static host. Set `VITE_SALESFORCE_SSO_URL` if needed. These variables are public build-time values, not secrets.
+The local ZIP builds in `release/` are unsigned; the Windows build has not been tested on Windows. Test it on Windows before relying on it. Signing is strongly recommended for future releases. The [Hobby plan](https://vercel.com/docs/plans/hobby) is free for eligible personal, non-commercial use; [Blob limits](https://vercel.com/docs/vercel-blob/usage-and-pricing) include 1 GB storage and 10 GB transfer. Downloads may stop if limits are reached.
+
+1. On Vercel, create a **public** Blob store connected to the website project. Upload only application archives, never snapshots or planning data: files in this store are publicly accessible by URL.
+2. From a computer with the verified ZIP files, install the [Vercel CLI](https://vercel.com/docs/cli), sign in, link this directory to the website project and pull the project environment. Upload each versioned archive to the public store:
+
+   ```sh
+   vercel link
+   vercel env pull
+   vercel blob put "release/Alignment Hub-0.2.0-universal-mac.zip" --access public
+   vercel blob put "release/Alignment Hub-0.2.0-win.zip" --access public
+   ```
+
+   The CLI's multipart upload is appropriate for large files. Copy each resulting public HTTPS URL; do not overwrite a previous version while it is still linked.
+3. In the Vercel project's production environment, set `VITE_DESKTOP_MAC_URL` to the macOS ZIP URL and `VITE_DESKTOP_WINDOWS_URL` to the Windows ZIP URL. These are public build-time values, **not secrets**. `VITE_DESKTOP_DOWNLOAD_URL` optionally links to an additional HTTPS downloads page for backward compatibility. Set `VITE_SALESFORCE_SSO_URL` if needed. Redeploy the website so the values are baked into the static build.
+4. Open the deployed site in a fresh browser session and verify both download links retrieve the expected archives. Install and launch them on macOS and Windows. For subsequent releases, repeat verification, upload versioned files, update the URLs, and redeploy; the app has no automatic updater.
+
+### Optional signed releases
+
+Obtain an Apple Developer ID Application certificate and notarization credentials and a Windows code-signing solution; costs and provider requirements apply. The workflow's `release-signing` environment expects the Apple secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, plus file-based `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Windows hardware or cloud signing requires workflow changes. Restrict signing environments and never commit credentials. See [electron-builder signing documentation](https://www.electron.build/docs/features/code-signing/).
 
 If Cloudflare Access was previously enabled, review its policy before making installation public. Restrict obsolete deployments and review repository screenshots and history separately; publishing this revision does not remove previously accessible copies.
 

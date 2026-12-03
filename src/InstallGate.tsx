@@ -13,8 +13,7 @@ function isStandalone() {
     || ("standalone" in navigator && navigator.standalone === true);
 }
 
-function desktopDownloadUrl() {
-  const configured = import.meta.env.VITE_DESKTOP_DOWNLOAD_URL;
+function desktopDownloadUrl(configured: string | undefined) {
   if (!configured) return null;
   try {
     const url = new URL(configured);
@@ -32,7 +31,9 @@ export default function InstallGate() {
   const [offlineReady, setOfflineReady] = useState(false);
   const [offlineUnavailable, setOfflineUnavailable] = useState(() => !("serviceWorker" in navigator));
   const [selectedProfile, setSelectedProfile] = useState<string | null | undefined>(undefined);
-  const downloadUrl = desktopDownloadUrl();
+  const macDownloadUrl = desktopDownloadUrl(import.meta.env.VITE_DESKTOP_MAC_URL);
+  const windowsDownloadUrl = desktopDownloadUrl(import.meta.env.VITE_DESKTOP_WINDOWS_URL);
+  const downloadPageUrl = desktopDownloadUrl(import.meta.env.VITE_DESKTOP_DOWNLOAD_URL);
 
   useEffect(() => {
     const media = window.matchMedia("(display-mode: standalone)");
@@ -104,8 +105,13 @@ export default function InstallGate() {
           </>
         ) : (
           <>
-            <p>Install Alignment Hub, then open the installed app while offline to use your dashboard.</p>
-            {downloadUrl ? <p><a href={downloadUrl} target="_blank" rel="noopener noreferrer">Download the desktop app</a> to use it without turning off Wi-Fi.</p> : <p>{downloadUrl === false ? "The desktop download link is misconfigured." : "Desktop downloads have not been published yet."}</p>}
+            <p>Use the desktop app with Wi-Fi on or off. Your planning data stays on this device.</p>
+            <p>{macDownloadUrl ? <a href={macDownloadUrl} target="_blank" rel="noopener noreferrer">Download for macOS</a> : macDownloadUrl === false ? "The macOS download link is misconfigured." : "The macOS download has not been published yet."}</p>
+            <p>{windowsDownloadUrl ? <a href={windowsDownloadUrl} target="_blank" rel="noopener noreferrer">Download for Windows</a> : windowsDownloadUrl === false ? "The Windows download link is misconfigured." : "The Windows download has not been published yet."}</p>
+            {(macDownloadUrl || windowsDownloadUrl) && <p>These desktop downloads are unsigned. Your computer may warn or block them; verify the source before opening.</p>}
+            {windowsDownloadUrl && <p>The Windows build has not yet been tested on Windows.</p>}
+            {downloadPageUrl ? <p><a href={downloadPageUrl} target="_blank" rel="noopener noreferrer">More desktop downloads</a></p> : downloadPageUrl === false && <p>The desktop download page link is misconfigured.</p>}
+            <p>Alternatively, install the legacy browser app and open it while offline. Its data is not protected by the desktop vault.</p>
             {installPrompt && online && (
               <button type="button" className="install-button" disabled={!offlineReady} onClick={async () => {
                 await installPrompt.prompt();

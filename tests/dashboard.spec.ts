@@ -21,14 +21,35 @@ async function prepareInstalledApp(page: Page, context: BrowserContext) {
 
 test("the public website shows only installation information", async ({ page, context }) => {
   await page.goto("/");
-  await expect(page.getByText("Install Alignment Hub")).toBeVisible();
+  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
   await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
   await page.reload();
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText("Install Alignment Hub")).toBeVisible();
+  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
   await expect(page.locator(".member-card")).toHaveCount(0);
+});
+
+test("desktop downloads only expose configured HTTPS links", async ({ page }) => {
+  await page.goto("/");
+  for (const [platform, configured] of [
+    ["macOS", process.env.VITE_DESKTOP_MAC_URL],
+    ["Windows", process.env.VITE_DESKTOP_WINDOWS_URL],
+  ] as const) {
+    let url: URL | undefined;
+    try { if (configured) url = new URL(configured); } catch { /* Invalid configuration is reported in the UI. */ }
+    if (url?.protocol === "https:") {
+      await expect(page.getByRole("link", { name: `Download for ${platform}` })).toHaveAttribute("href", url.href);
+    } else {
+      await expect(page.getByRole("link", { name: `Download for ${platform}` })).toHaveCount(0);
+      await expect(page.getByText(configured ? `The ${platform} download link is misconfigured.` : `The ${platform} download has not been published yet.`)).toBeVisible();
+    }
+  }
+  const hasHttpsDownload = [process.env.VITE_DESKTOP_MAC_URL, process.env.VITE_DESKTOP_WINDOWS_URL].some((configured) => {
+    try { return configured ? new URL(configured).protocol === "https:" : false; } catch { return false; }
+  });
+  await expect(page.getByText("These desktop downloads are unsigned.", { exact: false })).toHaveCount(hasHttpsDownload ? 1 : 0);
 });
 
 test("the installed app keeps local planning and reports offline", async ({ page, context }) => {
