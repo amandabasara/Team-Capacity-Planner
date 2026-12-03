@@ -83,6 +83,8 @@
 .upload-icon { width: 17px; height: 17px; object-fit: contain; }
 .upload-button input { display: none; }
 .toolbar-action { min-height: 38px; padding: 0 12px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.toolbar-action:disabled { opacity: .5; cursor: not-allowed; }
+.customer-notes-button { display: block; margin-top: 6px; padding: 4px 8px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 10px; font-weight: 650; cursor: pointer; }
 .report-action { border-color: #3d705e; background: #e8f4ee; color: #285543; }
 .secondary-upload { border-color: #d7d0df; background: #fff; color: var(--purple-dark); }
 .import-notice { margin: 10px 0 0; color: var(--purple-dark); font-size: 11px; }
@@ -249,6 +251,28 @@
 .settings-checkbox input { accent-color: var(--purple-dark); }
 .settings-error { color: #a32828; font-size: 11px; }
 .settings-modal .modal-actions { flex-wrap: wrap; }
+.snapshot-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+.snapshot-action { display: flex; align-items: flex-start; gap: 10px; min-height: 74px; padding: 12px; border: 2px solid; border-radius: 4px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
+.snapshot-action span { display: flex; flex-direction: column; gap: 4px; }
+.snapshot-action b { font-size: 13px; }
+.snapshot-action small { color: #4f4b55; font-size: 10px; line-height: 1.3; }
+.snapshot-export { border-color: #76549b; color: #573779; }
+.snapshot-import { border-color: #397f5d; color: #276344; }
+.snapshot-export[aria-pressed="true"] { background: #f0e9f8; box-shadow: inset 0 0 0 1px #76549b; }
+.snapshot-import[aria-pressed="true"] { background: #e5f4eb; box-shadow: inset 0 0 0 1px #397f5d; }
+.snapshot-options { display: grid; gap: 10px; margin: 14px 0; padding: 12px; border: 1px solid var(--line); }
+.snapshot-options legend { padding: 0 6px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.snapshot-options label { display: grid; grid-template-columns: 16px 1fr; gap: 2px 6px; color: var(--ink); font-size: 12px; cursor: pointer; }
+.snapshot-options input { margin: 1px 0 0; accent-color: var(--purple-dark); }
+.snapshot-options small { grid-column: 2; color: #5f5a65; font-size: 10px; }
+.notes-modal textarea { width: 100%; padding: 9px; border: 1px solid #d9d6de; border-radius: 3px; font: inherit; resize: vertical; }
+.notes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 10px 0; }
+.notes-actions button { min-height: 34px; padding: 0 11px; border: 1px solid #d8d4dd; border-radius: 3px; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+.notes-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.customer-notes-list { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+.customer-notes-list li { padding: 12px; border: 1px solid var(--line); background: #f8f6fa; }
+.notes-date { margin: 0; color: #5f5a65; font-size: 10px; }
+.note-content { margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .action-modal > input[type="text"], .action-modal > input[type="number"], .action-modal > textarea { width: 100%; min-height: 36px; padding: 7px 9px; border: 1px solid #d9d6de; border-radius: 3px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; resize: vertical; }
 .report-modal { width: min(880px, 100%); }
 .report-options-modal { width: min(560px, 100%); }

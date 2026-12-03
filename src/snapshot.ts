@@ -13,6 +13,12 @@ const memberSchema = z.object({
   responsibilities: z.array(z.enum(["backline", "peer-backup", "team-lead"])).optional(),
   projectQuarters: z.array(z.string().regex(/^\d{4}-Q[1-4]$/)).optional(),
 }).passthrough();
+const customerNoteSchema = z.object({
+  id: z.string().min(1),
+  content: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().optional(),
+}).passthrough();
 const customerSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -29,6 +35,7 @@ const customerSchema = z.object({
   supportPrograms: z.array(z.string()).optional(),
   backupCoverageTimezone: z.string().optional(),
   flagged: z.boolean().optional(),
+  notes: z.array(customerNoteSchema).optional(),
 }).passthrough().refine((customer) => customer.temperatureScale !== 5
   || (Number.isInteger(customer.temperature) && customer.temperature >= 1 && customer.temperature <= 5));
 const settingsSchema = z.object({
@@ -56,9 +63,19 @@ const snapshotSchema = z.object({
   }),
 });
 
+const uniqueIds = (records: { id: string }[]) => new Set(records.map((record) => record.id)).size === records.length;
+const partialSnapshotSchema = z.discriminatedUnion("kind", [
+  z.object({ version: z.literal(2), kind: z.literal("members"), members: z.array(memberSchema).refine(uniqueIds) }).strict(),
+  z.object({ version: z.literal(2), kind: z.literal("customers"), customers: z.array(customerSchema).refine(uniqueIds) }).strict(),
+]);
+const snapshotFileSchema = z.union([snapshotSchema, partialSnapshotSchema]);
+
 export type Member = z.infer<typeof memberSchema>;
 export type Customer = z.infer<typeof customerSchema>;
+export type CustomerNote = z.infer<typeof customerNoteSchema>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
+export type SnapshotFile = z.infer<typeof snapshotFileSchema>;
+export type PartialImportMode = "replace" | "merge";
 
 const envelopeSchema = z.object({
   format: z.literal("alignment-hub-snapshot"),
@@ -97,8 +114,8 @@ async function deriveKey(password: string, salt: Uint8Array<ArrayBuffer>): Promi
   );
 }
 
-export async function encryptSnapshot(snapshot: Snapshot, password: string): Promise<string> {
-  const parsed = snapshotSchema.safeParse(snapshot);
+export async function encryptSnapshot(snapshot: SnapshotFile, password: string): Promise<string> {
+  const parsed = snapshotFileSchema.safeParse(snapshot);
   if (!parsed.success) throw new Error("The current dashboard data cannot be exported. Check the data and try again.");
   const data = parsed.data;
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -110,7 +127,7 @@ export async function encryptSnapshot(snapshot: Snapshot, password: string): Pro
   return envelope;
 }
 
-export async function decryptSnapshot(contents: string, password: string): Promise<Snapshot> {
+export async function decryptSnapshot(contents: string, password: string): Promise<SnapshotFile> {
   let envelope: z.infer<typeof envelopeSchema>;
   try {
     envelope = envelopeSchema.parse(JSON.parse(contents));
@@ -124,19 +141,59 @@ export async function decryptSnapshot(contents: string, password: string): Promi
     if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) throw new Error("Invalid encrypted data.");
     const key = await deriveKey(password, salt);
     const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData }, key, ciphertext);
-    return snapshotSchema.parse(JSON.parse(decoder.decode(plaintext)));
+    return snapshotFileSchema.parse(JSON.parse(decoder.decode(plaintext)));
   } catch {
     throw new Error("The password is incorrect or the snapshot is damaged or incompatible.");
   }
 }
 
-export function saveSnapshot(snapshot: Snapshot, ownerId: string | null): void | Promise<void> {
-  const suffix = ownerId ? `:${ownerId}` : "";
-  const values: Record<string, string> = {
-    [`capacity-members${suffix}`]: JSON.stringify(snapshot.members),
-    [`capacity-customers${suffix}`]: JSON.stringify(snapshot.customers),
-    [`capacity-settings${suffix}`]: JSON.stringify(snapshot.settings),
-    [`capacity-view${suffix}`]: JSON.stringify(snapshot.view),
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+  const incomingById = new Map(incoming.map((item) => [item.id, item]));
+  const currentIds = new Set(current.map((item) => item.id));
+  return [...current.map((item) => incomingById.get(item.id) ?? item), ...incoming.filter((item) => !currentIds.has(item.id))];
+}
+
+export function prepareSnapshotImport(snapshot: SnapshotFile, current: Snapshot, mode: PartialImportMode) {
+  if (snapshot.version === 1) return { data: snapshot, unassigned: 0, clearedCoverage: 0 };
+  const members = snapshot.kind === "members"
+    ? mode === "merge" ? mergeById(current.members, snapshot.members) : snapshot.members
+    : current.members;
+  const customers = snapshot.kind === "customers"
+    ? mode === "merge" ? mergeById(current.customers, snapshot.customers) : snapshot.customers
+    : current.customers;
+  const memberIds = new Set(members.map((member) => member.id));
+  let unassigned = 0;
+  let clearedCoverage = 0;
+  const reconciledCustomers = customers.map((customer) => {
+    const missingMember = Boolean(customer.memberId) && !memberIds.has(customer.memberId);
+    const missingCoverage = Boolean(customer.coverageForMemberId && !memberIds.has(customer.coverageForMemberId));
+    if (missingMember) unassigned++;
+    if (customer.coverageForMemberId && (missingMember || missingCoverage)) clearedCoverage++;
+    if (!missingMember && !missingCoverage) return customer;
+    return {
+      ...customer,
+      memberId: missingMember ? "" : customer.memberId,
+      alignmentType: missingMember ? undefined : "permanent" as const,
+      coverageForMemberId: undefined,
+      backupCoverageTimezone: undefined,
+    };
+  });
+  return {
+    data: { members, customers: reconciledCustomers },
+    unassigned,
+    clearedCoverage,
   };
+}
+
+export function saveSnapshot(snapshot: SnapshotFile, ownerId: string | null, current: Snapshot, mode: PartialImportMode): void | Promise<void> {
+  const suffix = ownerId ? `:${ownerId}` : "";
+  const { data, unassigned, clearedCoverage } = prepareSnapshotImport(snapshot, current, mode);
+  const values: Record<string, string> = {};
+  if (snapshot.version === 1 || snapshot.kind === "members") values[`capacity-members${suffix}`] = JSON.stringify(data.members);
+  if (snapshot.version === 1 || snapshot.kind === "customers" || unassigned || clearedCoverage) values[`capacity-customers${suffix}`] = JSON.stringify(data.customers);
+  if (snapshot.version === 1) {
+    values[`capacity-settings${suffix}`] = JSON.stringify(snapshot.settings);
+    values[`capacity-view${suffix}`] = JSON.stringify(snapshot.view);
+  }
   return storage.setMany(values);
 }

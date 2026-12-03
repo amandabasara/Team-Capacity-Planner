@@ -3,7 +3,7 @@ import { useRef } from "react";
 import type { CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { toPng } from "html-to-image";
-import { ChartNoAxesCombined, ChevronDown, ExternalLink, Pencil, Settings, UsersRound } from "lucide-react";
+import { ChartNoAxesCombined, ChevronDown, ExternalLink, NotebookText, Pencil, Settings, UsersRound } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { feature } from "topojson-client";
@@ -12,6 +12,8 @@ import statesJson from "us-atlas/states-10m.json?raw";
 import { defaultSettings, loadSettings, validSettings } from "./settings";
 import type { DashboardSettings } from "./settings";
 import SnapshotDialog from "./SnapshotDialog";
+import CustomerNotesDialog from "./CustomerNotesDialog";
+import { downloadCustomerNotes } from "./customerNotes";
 import type { Customer, Member } from "./snapshot";
 import { storage } from "./storage";
 import "./App.css";
@@ -286,10 +288,10 @@ function readImageAsDataUrl(file: File) {
 
 function ticketPoints(tickets: number, settings: DashboardSettings) {
   if (tickets <= 0) return 0;
-  if (tickets < settings.ticketTwoStarts) return 1;
-  if (tickets < settings.ticketThreeStarts) return 2;
-  if (tickets < settings.ticketFourStarts) return 3;
-  return 4;
+  if (tickets < settings.ticketTwoStarts) return 0.5;
+  if (tickets < settings.ticketThreeStarts) return 1;
+  if (tickets < settings.ticketFourStarts) return 1.5;
+  return 2;
 }
 
 function renewalApproaching(renewalDate: string | undefined, renewalDays: number) {
@@ -317,7 +319,7 @@ function memberWorkloadPoints(member: Member, customers: Customer[], quarter: st
 }
 
 function memberResponsibilities(member: Member, quarter: string): string[] {
-  const selected = responsibilities.filter(({ value }) => member.responsibilities?.includes(value)).map(({ label }) => label);
+  const selected = ["On-call (automatic)", ...responsibilities.filter(({ value }) => member.responsibilities?.includes(value)).map(({ label }) => label)];
   if (member.projectQuarters?.includes(quarter)) selected.push(projectResponsibility);
   return selected;
 }
@@ -399,7 +401,7 @@ function NumberSetting({ id, label, value, min, max, onChange }: NumberSettingPr
   return <div><label className="field-label" htmlFor={id}>{label}</label><input id={id} type="number" min={min} max={max} step="1" required value={Number.isFinite(value) ? value : ""} onChange={(event) => onChange(event.currentTarget.valueAsNumber)} /></div>;
 }
 
-export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwnerId: string | null }) {
+export default function App({ storageOwnerId: legacyDataOwnerId, saving = false, saveError = null }: { storageOwnerId: string | null; saving?: boolean; saveError?: string | null }) {
   const viewKey = legacyDataOwnerId ? `capacity-view:${legacyDataOwnerId}` : "capacity-view";
   const [initialView] = useState(() => readSaved<{ quarter: string; portfolioOverrides: Record<string, boolean> }>(viewKey, { quarter: currentQuarter, portfolioOverrides: {} }));
   const [members, setMembers] = useState<Member[]>(() => legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
@@ -438,6 +440,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   const [mapOpen, setMapOpen] = useState(false);
   const [portfolioOverrides, setPortfolioOverrides] = useState<Record<string, boolean>>(initialView.portfolioOverrides);
   const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [notesCustomerId, setNotesCustomerId] = useState<string | null>(null);
+  const [returnToCustomerList, setReturnToCustomerList] = useState(false);
+  const [notesExportError, setNotesExportError] = useState("");
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
@@ -544,6 +549,22 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       customer.id === id ? { ...customer, ...updates } : customer
     ));
     showFeedback(message);
+  }
+
+  function openCustomerNotes(id: string, fromDirectory = false) {
+    setNotesCustomerId(id);
+    setReturnToCustomerList(fromDirectory);
+    if (fromDirectory) setListDialog(null);
+  }
+
+  function exportAllCustomerNotes() {
+    setNotesExportError("");
+    try {
+      downloadCustomerNotes(customers);
+      showFeedback("Customer notes download started. The text file is not encrypted.");
+    } catch {
+      setNotesExportError("Could not export customer notes.");
+    }
   }
 
   async function importTicketsCsv(file?: File) {
@@ -873,7 +894,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       const reportEstimatedMin = Math.floor(reportAvailablePoints / settings.estimateMaxPoints);
       const reportEstimatedMax = Math.floor(reportAvailablePoints / settings.estimateMinPoints);
       const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${memberResponsibilities(member, quarter).length ? `; responsibilities: ${memberResponsibilities(member, quarter).join(", ")}` : ""}${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/5${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
+        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available; responsibilities: ${memberResponsibilities(member, quarter).join(", ")}${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/5${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
       const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
@@ -1042,9 +1063,11 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
           </button>
           <button type="button" className="toolbar-action" onClick={openAddMemberDialog}>Add team member</button>
           <button type="button" className="toolbar-action" onClick={openAddCustomerDialog}>Add customer</button>
+          <button type="button" className="toolbar-action" disabled={!customers.some((customer) => customer.notes?.length)} title="Exports unencrypted text" onClick={exportAllCustomerNotes}>Export all customer notes (.txt)</button>
         </div>
       </section>
       {importNotice && <p className="import-notice" role="status">{importNotice}</p>}
+      {notesExportError && <p className="settings-error" role="alert">{notesExportError}</p>}
 
       <div className="section-heading">
         <div>
@@ -1088,7 +1111,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                 <output>{used} / {settings.capacityPoints} pts</output>
               </div>
               <p className="field-hint">Ticket, temperature, session-hour, and responsibility workload.</p>
-              {memberResponsibilities(member, quarter).length > 0 && <p className="field-hint">Responsibilities ({memberResponsibilities(member, quarter).length}% reserved): {memberResponsibilities(member, quarter).join(", ")}.</p>}
+              <p className="field-hint">Responsibilities ({memberResponsibilities(member, quarter).length}% reserved): {memberResponsibilities(member, quarter).join(", ")}.</p>
               <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={settings.capacityPoints} aria-valuenow={Math.min(used, settings.capacityPoints)}>
                 <span style={{ width: `${fill}%` }} />
               </div>
@@ -1193,6 +1216,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                       </span>
                           {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
                           {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
+                          <button type="button" className="customer-notes-button" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}>Notes ({customer.notes?.length ?? 0})</button>
                     </div>
                         <div className="customer-actions">
                           <button type="button" className="icon-button" aria-label={`Move ${customer.name}`} title="Move to another team member" onClick={() => openMoveCustomer(customer)}><img src="/move.svg" alt="" /></button>
@@ -1256,6 +1280,14 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       </section>
 
       {snapshotOpen && <SnapshotDialog snapshot={{ version: 1, members, customers, settings, view: { quarter, portfolioOverrides } }} ownerId={legacyDataOwnerId} onClose={() => setSnapshotOpen(false)} />}
+      {customers.filter((customer) => customer.id === notesCustomerId).map((customer) => <CustomerNotesDialog
+        key={customer.id}
+        customer={customer}
+        onChange={(notes) => updateCustomer(customer.id, { notes }, "Customer notes updated.")}
+        onClose={() => { setNotesCustomerId(null); if (returnToCustomerList) setListDialog("customers"); }}
+        saving={saving}
+        saveError={saveError}
+      />)}
       {settingsOpen && (
         <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
           <form className="action-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onSubmit={async (event) => {
@@ -1288,11 +1320,11 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                 <NumberSetting id="settings-session-point" label="Session point after hours" value={settingsDraft.sessionPointAfter} min={0} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionPointAfter: value }))} />
                 <NumberSetting id="settings-session-goal" label="Session goal (hours)" value={settingsDraft.sessionGoal} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionGoal: value }))} />
                 <NumberSetting id="settings-renewal" label="Renewal warning (days)" value={settingsDraft.renewalDays} min={1} max={365} onChange={(value) => setSettingsDraft((current) => ({ ...current, renewalDays: value }))} />
-                <NumberSetting id="settings-ticket-two" label="2 points starting at tickets" value={settingsDraft.ticketTwoStarts} min={2} max={9998} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketTwoStarts: value }))} />
-                <NumberSetting id="settings-ticket-three" label="3 points starting at tickets" value={settingsDraft.ticketThreeStarts} min={3} max={9999} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketThreeStarts: value }))} />
-                <NumberSetting id="settings-ticket-four" label="4 points starting at tickets" value={settingsDraft.ticketFourStarts} min={4} max={10000} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFourStarts: value }))} />
+                <NumberSetting id="settings-ticket-two" label="1 point starting at tickets" value={settingsDraft.ticketTwoStarts} min={2} max={9998} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketTwoStarts: value }))} />
+                <NumberSetting id="settings-ticket-three" label="1.5 points starting at tickets" value={settingsDraft.ticketThreeStarts} min={3} max={9999} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketThreeStarts: value }))} />
+                <NumberSetting id="settings-ticket-four" label="2 points starting at tickets" value={settingsDraft.ticketFourStarts} min={4} max={10000} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFourStarts: value }))} />
               </div>
-              <p className="field-hint">Ticket thresholds must increase; zero tickets remain zero points.</p>
+              <p className="field-hint">Ticket thresholds must increase; zero tickets are 0 points, and the first tier is 0.5 points.</p>
             </fieldset>
             <label className="settings-checkbox"><input type="checkbox" checked={settingsDraft.expandPortfolios} onChange={(event) => setSettingsDraft((current) => ({ ...current, expandPortfolios: event.target.checked }))} /> Expand customer portfolios by default</label>
             {!validSettings(settingsDraft) && <p className="settings-error" role="alert">Enter values within the allowed ranges, use increasing ticket thresholds, and keep the estimate minimum at or below its maximum.</p>}
@@ -1401,6 +1433,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
               {responsibilities.map(({ value, label }) => <label key={value}><input type="checkbox" checked={newMemberResponsibilities.includes(value)} onChange={(event) => setNewMemberResponsibilities((selected) => event.target.checked ? [...selected, value] : selected.filter((item) => item !== value))} />{label} (ongoing)</label>)}
               <label><input type="checkbox" checked={newMemberProject} onChange={(event) => setNewMemberProject(event.target.checked)} />{projectResponsibility} ({quarter} only)</label>
             </fieldset>
+            <p className="field-hint">On-call automatically reserves 1% of total capacity each quarter.</p>
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingMemberId) setListDialog("members"); }}>Cancel</button><button type="submit" className="confirm-button">{editingMemberId ? "Save changes" : "Add member"}</button></div>
           </form>
         </div>
@@ -1518,7 +1551,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                 const customerCount = customers.filter((customer) => customer.memberId === member.id).length;
                 return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${member.name}`} title={`Edit ${member.name}`} onClick={() => openEditMemberDialog(member)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} title={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></div></li>;
               })
-              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></div></li>)
+              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Notes for ${customer.name}`} title={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id, true)}><NotebookText size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></div></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
           </section>

@@ -67,7 +67,7 @@ export default function BrowserApp() {
     return <>
       {saveError && <p role="alert">Could not save your changes: {saveError} Keep this window open and export an encrypted snapshot before closing it.</p>}
       {saving && <p role="status">Saving encrypted data…</p>}
-      <DataErrorBoundary><Suspense fallback={<p>Loading app…</p>}><Dashboard storageOwnerId={profile} /></Suspense></DataErrorBoundary>
+      <DataErrorBoundary><Suspense fallback={<p>Loading app…</p>}><Dashboard storageOwnerId={profile} saving={saving} saveError={saveError} /></Suspense></DataErrorBoundary>
     </>;
   }
   return <main className="install-page"><section className="install-panel">

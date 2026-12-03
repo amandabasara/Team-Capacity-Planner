@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type BrowserContext, type Page } f
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { defaultSettings } from "../src/settings";
-import { encryptSnapshot } from "../src/snapshot";
+import { decryptSnapshot, encryptSnapshot } from "../src/snapshot";
 
 async function prepareInstalledApp(page: Page, context: BrowserContext) {
   await page.addInitScript(() => {
@@ -37,22 +37,31 @@ async function unlockBrowserVault(page: Page) {
 
 test("the public website shows only installation information", async ({ page, context }) => {
   await page.goto("/");
-  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await expect(page.getByText("Plan your team’s capacity", { exact: false })).toBeVisible();
   await expect(page.locator(".install-logo")).toHaveAttribute("src", "/website-icon.svg");
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/website-icon.svg");
   await expect.poll(() => page.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
-  await expect(page.getByText("encrypted local vault")).toBeVisible();
+  await expect(page.getByText("Your data is encrypted locally", { exact: false })).toBeVisible();
+  await expect(page.getByText("File → Add to Dock", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Read the guide on GitHub" })).toHaveAttribute("href", "https://github.com/amandabasara/Team-Capacity-Planner#readme");
+  await expect(page.getByRole("link", { name: /Download for (macOS|Windows)/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Install browser app" })).toHaveCount(0);
   expect(await page.evaluate(() => {
-    const event = new Event("beforeinstallprompt", { cancelable: true });
+    const event = Object.assign(new Event("beforeinstallprompt", { cancelable: true }), {
+      prompt: () => Promise.reject(new Error("Unavailable")),
+      userChoice: Promise.resolve({ outcome: "dismissed" }),
+    });
     window.dispatchEvent(event);
     return event.defaultPrevented;
   })).toBe(true);
   await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
+  await page.getByRole("button", { name: "Install browser app" }).click();
+  await expect(page.getByRole("alert")).toContainText("Installation could not be started");
   await page.reload();
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await expect(page.getByText("Plan your team’s capacity", { exact: false })).toBeVisible();
   await expect.poll(() => page.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.locator(".member-card")).toHaveCount(0);
 });
@@ -96,25 +105,135 @@ test("installed app icons match the website logo and are available offline", asy
   for (const difference of differences) expect(difference).toBeLessThan(2);
 });
 
-test("desktop downloads only expose configured HTTPS links", async ({ page }) => {
+test("customer notes persist, copy, export, and survive snapshots", async ({ page, context }) => {
   await page.goto("/");
-  for (const [platform, configured] of [
-    ["macOS", process.env.VITE_DESKTOP_MAC_URL],
-    ["Windows", process.env.VITE_DESKTOP_WINDOWS_URL],
-  ] as const) {
-    let url: URL | undefined;
-    try { if (configured) url = new URL(configured); } catch { /* Invalid configuration is reported in the UI. */ }
-    if (url?.protocol === "https:") {
-      await expect(page.getByRole("link", { name: `Download for ${platform}` })).toHaveAttribute("href", url.href);
-    } else {
-      await expect(page.getByRole("link", { name: `Download for ${platform}` })).toHaveCount(0);
-      await expect(page.getByText(configured ? `The ${platform} download link is misconfigured.` : `The ${platform} download has not been published yet.`)).toBeVisible();
-    }
-  }
-  const hasHttpsDownload = [process.env.VITE_DESKTOP_MAC_URL, process.env.VITE_DESKTOP_WINDOWS_URL].some((configured) => {
-    try { return configured ? new URL(configured).protocol === "https:" : false; } catch { return false; }
+  await page.evaluate(() => {
+    localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Notes Member", role: "Designated Support Engineer", quarterlyHours: {} }]));
+    localStorage.setItem("capacity-customers", JSON.stringify([
+      { id: "c1", name: "Assigned Example", image: "", memberId: "m1", temperature: 2, temperatureScale: 5, tickets: {} },
+      { id: "c2", name: "Unassigned Example", image: "", memberId: "", temperature: 2, temperatureScale: 5, tickets: {} },
+    ]));
   });
-  await expect(page.getByText("These desktop downloads are unsigned.", { exact: false })).toHaveCount(hasHttpsDownload ? 1 : 0);
+  await prepareInstalledApp(page, context);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: (text: string) => { (window as Window & { copiedNote?: string }).copiedNote = text; return Promise.resolve(); },
+    } });
+  });
+  await expect(page.getByRole("button", { name: "Export all customer notes (.txt)" })).toBeDisabled();
+  await page.getByRole("button", { name: "Show customers for Notes Member" }).click();
+  await page.getByRole("button", { name: "Notes for Assigned Example" }).click();
+  let dialog = page.getByRole("dialog", { name: "Assigned Example" });
+  await dialog.getByLabel("New note").fill("First note\nSecond line");
+  await dialog.getByRole("button", { name: "Add note" }).click();
+  await dialog.getByLabel("New note").fill("Another note");
+  await dialog.getByRole("button", { name: "Add note" }).click();
+  await expect(dialog.locator("time")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Edit note 1" }).click();
+  await dialog.getByLabel("Edit note", { exact: true }).fill("Edited note");
+  await dialog.getByRole("button", { name: "Edit note 2" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Save or cancel");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog.getByRole("alert").last()).toContainText("Discard the unsaved note?");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog.getByText("Edited note", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Copy note 1" }).click();
+  expect(await page.evaluate(() => (window as Window & { copiedNote?: string }).copiedNote)).toBe("Edited note");
+  await dialog.getByRole("button", { name: "Copy all notes" }).click();
+  expect(await page.evaluate(() => (window as Window & { copiedNote?: string }).copiedNote)).toContain("First note\nSecond line");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("blocked")) } });
+  });
+  await dialog.getByRole("button", { name: "Copy note 1" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not copy");
+  const oneDownload = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export customer notes (.txt)" }).click();
+  const oneFile = await oneDownload;
+  expect(oneFile.suggestedFilename()).toBe("assigned-example-notes.txt");
+  expect(await readFile(await oneFile.path(), "utf8")).toContain("Edited note");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.getByRole("button", { name: /CUSTOMERS/ }).click();
+  const directory = page.getByRole("dialog", { name: /Customers/ });
+  await directory.getByRole("button", { name: "Notes for Unassigned Example" }).click();
+  dialog = page.getByRole("dialog", { name: "Unassigned Example" });
+  await dialog.getByLabel("New note").fill("Unassigned note");
+  await dialog.getByRole("button", { name: "Add note" }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(directory).toBeVisible();
+  await directory.getByRole("button", { name: "Close", exact: true }).click();
+  const allDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export all customer notes (.txt)" }).click();
+  const allText = await readFile(await (await allDownload).path(), "utf8");
+  expect(allText).toContain("Edited note");
+  expect(allText).toContain("Unassigned note");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await page.getByRole("button", { name: "Notes for Assigned Example" }).click();
+  dialog = page.getByRole("dialog", { name: "Assigned Example" });
+  await expect(dialog.getByText("Edited note", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete note 2" }).click();
+  await dialog.getByRole("button", { name: "Cancel delete" }).click();
+  await expect(dialog.getByText("First note", { exact: false })).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete note 2" }).click();
+  await dialog.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(dialog.getByText("First note", { exact: false })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+
+  const snapshots: Record<string, Buffer> = {};
+  for (const scope of ["full", "customers", "members"]) {
+    await page.getByRole("button", { name: "Share snapshot" }).click();
+    if (scope !== "full") await page.getByRole("radio", { name: scope === "customers" ? /Customer data only/ : /Team member data only/ }).check();
+    await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+    await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+    snapshots[scope] = await readFile(await (await file).path());
+    expect(snapshots[scope].toString()).not.toContain("Edited note");
+    const decoded = await decryptSnapshot(snapshots[scope].toString(), "snapshot passphrase");
+    if (decoded.version === 1 || decoded.kind === "customers") {
+      expect(decoded.customers.find((customer) => customer.id === "c1")?.notes?.[0].content).toBe("Edited note");
+      expect(decoded.customers.find((customer) => customer.id === "c2")?.notes?.[0].content).toBe("Unassigned note");
+    } else {
+      expect(JSON.stringify(decoded)).not.toContain("note");
+    }
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  for (const scope of ["customers", "full"]) {
+    await page.getByRole("button", { name: "Share snapshot" }).click();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await page.getByLabel("Snapshot file").setInputFiles({ name: "notes.ahsnapshot", mimeType: "application/json", buffer: snapshots[scope] });
+    await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+    await page.getByRole("button", { name: "Unlock snapshot" }).click();
+    await page.getByRole("button", { name: "Replace current data" }).click();
+    await unlockBrowserVault(page);
+    await page.getByRole("button", { name: /CUSTOMERS/ }).click();
+    await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Notes for Unassigned Example" }).click();
+    await expect(page.getByRole("dialog", { name: "Unassigned Example" }).getByText("Unassigned note")).toBeVisible();
+    await page.getByRole("dialog", { name: "Unassigned Example" }).getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Close", exact: true }).click();
+  }
+  await page.evaluate(() => {
+    URL.createObjectURL = () => { throw new Error("Download unavailable"); };
+  });
+  await page.getByRole("button", { name: "Notes for Assigned Example" }).click();
+  dialog = page.getByRole("dialog", { name: "Assigned Example" });
+  await dialog.getByRole("button", { name: "Export customer notes (.txt)" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not export");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Export all customer notes (.txt)" }).click();
+  await expect(page.getByRole("alert")).toContainText("Could not export");
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+  });
+  await page.getByRole("button", { name: "Notes for Assigned Example" }).click();
+  dialog = page.getByRole("dialog", { name: "Assigned Example" });
+  await dialog.getByLabel("New note").fill("Unsaved note");
+  await dialog.getByRole("button", { name: "Add note" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not save your changes");
+  await expect(dialog.getByRole("alert")).toContainText("export an encrypted snapshot");
 });
 
 test("the installed app keeps local planning and reports offline", async ({ page, context }) => {
@@ -166,25 +285,25 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   }
   await page.getByRole("button", { name: "Add member", exact: true }).click();
   const member = page.locator(".member-card").filter({ hasText: "Responsibility Member" });
-  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
-  await expect(member).toContainText("96% available");
-  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "9.6");
+  await expect(member.getByRole("status").first()).toHaveText("0.5 / 10 pts");
+  await expect(member).toContainText("95% available");
+  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "9.5");
 
   const editMember = async () => {
     await page.getByRole("button", { name: /TEAM MEMBERS/ }).click();
     await page.getByRole("button", { name: "Edit Responsibility Member" }).click();
   };
   await page.locator("#planning-quarter").selectOption(otherQuarter);
-  await expect(member.getByRole("status").first()).toHaveText("0.3 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
   await editMember();
   await expect(page.getByRole("checkbox", { name: /Backline/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).not.toBeChecked();
   await page.getByRole("checkbox", { name: /Team lead/ }).uncheck();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(member.getByRole("status").first()).toHaveText("0.2 / 10 pts");
-  await page.locator("#planning-quarter").selectOption(quarter);
   await expect(member.getByRole("status").first()).toHaveText("0.3 / 10 pts");
+  await page.locator("#planning-quarter").selectOption(quarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
   await editMember();
   await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).toBeChecked();
   await page.getByRole("checkbox", { name: /Special project or working group/ }).uncheck();
@@ -199,12 +318,12 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator("#settings-capacity").fill("7");
   await page.getByRole("button", { name: "Save settings" }).click();
-  await expect(member.getByRole("status").first()).toHaveText("0.21 / 7 pts");
-  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.79 / 7 pts");
+  await expect(member.getByRole("status").first()).toHaveText("0.28 / 7 pts");
+  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.72 / 7 pts");
   await page.getByRole("button", { name: "Generate email report" }).click();
   await page.getByRole("button", { name: "Generate report", exact: true }).click();
-  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("responsibilities: Backline, Peer backup, Special project or working group");
-  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("6.79 of 7 team points available");
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("responsibilities: On-call (automatic), Backline, Peer backup, Special project or working group");
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("6.72 of 7 team points available");
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
@@ -220,25 +339,59 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   await page.getByRole("button", { name: "Unlock snapshot" }).click();
   await page.getByRole("button", { name: "Replace current data" }).click();
   await unlockBrowserVault(page);
-  await expect(member.getByRole("status").first()).toHaveText("0.21 / 7 pts");
+  await expect(member.getByRole("status").first()).toHaveText("0.28 / 7 pts");
   await page.locator("#planning-quarter").selectOption(quarter);
-  await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
-  await expect(member).toContainText("98% available");
-  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.86 / 7 pts");
+  await expect(member.getByRole("status").first()).toHaveText("0.21 / 7 pts");
+  await expect(member).toContainText("97% available");
+  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.79 / 7 pts");
   await editMember();
   await page.getByRole("checkbox", { name: /Peer backup/ }).uncheck();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(member.getByRole("status").first()).toHaveText("0.07 / 7 pts");
-  await expect(member).toContainText("99% available");
+  await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
+  await expect(member).toContainText("98% available");
   await editMember();
   await page.getByRole("checkbox", { name: /Backline/ }).uncheck();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(member.getByRole("status").first()).toHaveText("0 / 7 pts");
-  await expect(member).toContainText("100% available");
-  await page.locator("#planning-quarter").selectOption(otherQuarter);
   await expect(member.getByRole("status").first()).toHaveText("0.07 / 7 pts");
+  await expect(member).toContainText("99% available");
+  await page.locator("#planning-quarter").selectOption(otherQuarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
+});
+
+test("ticket thresholds use half-point tiers and on-call applies to existing members", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const now = new Date();
+    const quarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
+    localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Ticket Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} }]));
+    localStorage.setItem("capacity-customers", JSON.stringify([0, 1, 9, 10, 19, 20, 30, 31].map((tickets) => ({
+      id: `c${tickets}`, name: `Tickets ${tickets}`, image: "", memberId: "m1", temperature: 1, temperatureScale: 5, tickets: { [quarter]: tickets },
+    }))));
+  });
+  await prepareInstalledApp(page, context);
+  const member = page.locator(".member-card").filter({ hasText: "Ticket Member" });
+  await expect(member.getByRole("status").first()).toHaveText("16.1 / 10 pts");
+  await expect(member).toContainText("Responsibilities (1% reserved): On-call (automatic)");
+  await page.getByRole("button", { name: "Show customers for Ticket Member" }).click();
+  for (const [tickets, points] of [[0, 0], [1, 0.5], [9, 0.5], [10, 1], [19, 1], [20, 1.5], [30, 1.5], [31, 2]]) {
+    await expect(member.locator(".customer").filter({ has: page.getByText(`Tickets ${tickets}`, { exact: true }) }).locator(".ticket-points")).toHaveText(`${points} workload pts`);
+  }
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByLabel("1 point starting at tickets", { exact: true }).fill("8");
+  await page.getByLabel("1.5 points starting at tickets", { exact: true }).fill("18");
+  await page.getByLabel("2 points starting at tickets", { exact: true }).fill("30");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  for (const [tickets, points] of [[9, 1], [19, 1.5], [30, 2]]) {
+    await expect(member.locator(".customer").filter({ has: page.getByText(`Tickets ${tickets}`, { exact: true }) }).locator(".ticket-points")).toHaveText(`${points} workload pts`);
+  }
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await expect(member).toContainText("Responsibilities (1% reserved): On-call (automatic)");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("1 point starting at tickets", { exact: true })).toHaveValue("8");
 });
 
 test("browser vault encrypts local data, locks on reload, and blocks outgoing requests", async ({ page, context }) => {
@@ -380,6 +533,133 @@ test("importing a snapshot replaces encrypted browser data only after it is save
   await expect(page.getByText("Browser Later Member", { exact: true })).toHaveCount(0);
 });
 
+for (const kind of ["customers", "members"] as const) {
+  test(`partial ${kind} snapshots export only selected data and support merge and replace`, async ({ page, context }) => {
+    const members = [
+      { id: "m1", name: "Original Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} },
+      { id: "m2", name: "Other Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} },
+    ];
+    const customers = [
+      { id: "c1", name: "Original Customer", image: "", memberId: "m1", temperature: 2, temperatureScale: 5 as const, tickets: {} },
+      { id: "c2", name: "Other Customer", image: "", memberId: "m2", temperature: 2, temperatureScale: 5 as const, tickets: {}, alignmentType: "temporary" as const, coverageForMemberId: "m1" },
+    ];
+    await page.goto("/");
+    await page.evaluate(({ members, customers }) => {
+      localStorage.setItem("capacity-members", JSON.stringify(members));
+      localStorage.setItem("capacity-customers", JSON.stringify(customers));
+    }, { members, customers });
+    await prepareInstalledApp(page, context);
+    const originalQuarter = await page.locator("#planning-quarter").inputValue();
+
+    await page.getByRole("button", { name: "Share snapshot" }).click();
+    await expect(page.getByRole("button", { name: "Export", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("radio", { name: kind === "customers" ? /Customer data only/ : /Team member data only/ }).check();
+    await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+    await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+    const exported = await download;
+    expect(exported.suggestedFilename()).toBe(`alignment-hub-${kind}.ahsnapshot`);
+    const contents = await readFile(await exported.path(), "utf8");
+    expect(contents).not.toContain("Original Member");
+    expect(contents).not.toContain("Original Customer");
+    const decoded = await decryptSnapshot(contents, "snapshot passphrase");
+    expect(decoded.version).toBe(2);
+    expect(Object.keys(decoded).sort()).toEqual(["kind", kind, "version"].sort());
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    const incoming = kind === "members"
+      ? { version: 2 as const, kind, members: [{ ...members[0], name: "Updated Member" }, { ...members[1], id: "m3", name: "New Member" }] }
+      : { version: 2 as const, kind, customers: [
+        { ...customers[0], name: "Updated Customer" },
+        { ...customers[0], id: "c3", name: "New Customer", memberId: "missing-member" },
+        { ...customers[1], id: "c4", name: "Coverage Customer", coverageForMemberId: "missing-member" },
+      ] };
+    const encrypted = await encryptSnapshot(incoming, "snapshot passphrase");
+    const importData = async (mode: "merge" | "replace") => {
+      await page.getByRole("button", { name: "Share snapshot" }).click();
+      await page.getByRole("button", { name: "Import", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await page.getByLabel("Snapshot file").setInputFiles({ name: "partial.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(encrypted) });
+      await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+      await page.getByRole("button", { name: "Unlock snapshot" }).click();
+      if (mode === "merge") await page.getByRole("radio", { name: /Merge/ }).check();
+      if (kind === "customers" || mode === "replace") {
+        await expect(page.getByRole("alert")).toContainText("1 customer assignment will become unassigned");
+      } else {
+        await expect(page.getByRole("alert")).not.toContainText("will become unassigned");
+      }
+      if (kind === "customers" || mode === "replace") await expect(page.getByRole("alert")).toContainText("1 temporary coverage link will be cleared");
+      await page.getByRole("button", { name: mode === "merge" ? "Merge data" : "Replace current data" }).click();
+      await unlockBrowserVault(page);
+      await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+    };
+    const exportFull = async () => {
+      await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+      await page.getByRole("button", { name: "Share snapshot" }).click();
+      await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+      await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+      const file = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+      const data = await decryptSnapshot(await readFile(await (await file).path(), "utf8"), "snapshot passphrase");
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      if (data.version !== 1) throw new Error("Expected a full snapshot.");
+      return data;
+    };
+
+    await importData("merge");
+    const merged = await exportFull();
+    expect(merged.settings.capacityPoints).toBe(10);
+    expect(merged.view.quarter).toBe(originalQuarter);
+    if (kind === "members") {
+      expect(merged.members.map((item) => item.name)).toEqual(["Updated Member", "Other Member", "New Member"]);
+      expect(merged.customers.find((item) => item.id === "c2")?.memberId).toBe("m2");
+    } else {
+      expect(merged.members.map((item) => item.name)).toEqual(["Original Member", "Other Member"]);
+      expect(merged.customers.map((item) => item.name)).toEqual(["Updated Customer", "Other Customer", "New Customer", "Coverage Customer"]);
+      expect(merged.customers.find((item) => item.id === "c3")?.memberId).toBe("");
+      expect(merged.customers.find((item) => item.id === "c4")?.coverageForMemberId).toBeUndefined();
+      expect(merged.customers.find((item) => item.id === "c4")?.alignmentType).toBe("permanent");
+    }
+
+    await importData("replace");
+    const replaced = await exportFull();
+    expect(replaced.settings.capacityPoints).toBe(10);
+    expect(replaced.view.quarter).toBe(originalQuarter);
+    if (kind === "members") {
+      expect(replaced.members.map((item) => item.name)).toEqual(["Updated Member", "New Member"]);
+      expect(replaced.customers.find((item) => item.id === "c2")?.memberId).toBe("");
+      expect(replaced.customers.find((item) => item.id === "c2")?.coverageForMemberId).toBeUndefined();
+    } else {
+      expect(replaced.members.map((item) => item.name)).toEqual(["Original Member", "Other Member"]);
+      expect(replaced.customers.map((item) => item.name)).toEqual(["Updated Customer", "New Customer", "Coverage Customer"]);
+      expect(replaced.customers.find((item) => item.id === "c3")?.memberId).toBe("");
+    }
+  });
+}
+
+test("a failed partial snapshot import keeps the current dashboard open", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Existing Import Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  const contents = await encryptSnapshot({ version: 2, kind: "members", members: [] }, "snapshot passphrase");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles({ name: "partial.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(contents) });
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException("Storage full", "QuotaExceededError"); }; });
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await expect(page.getByRole("dialog", { name: "Share a snapshot" }).getByText("Storage full")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Existing Import Member", { exact: true }).first()).toBeVisible();
+});
+
 test("pending encrypted writes finish before the vault closes", async ({ page, context }) => {
   await prepareInstalledApp(page, context);
   await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
@@ -395,7 +675,7 @@ test("pending encrypted writes finish before the vault closes", async ({ page, c
   await page.getByRole("button", { name: "Add member", exact: true }).click();
   await expect(page.getByText("Saving encrypted data…")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("test-toggle-standalone")));
-  await expect(page.getByText("Use the desktop app with Wi-Fi on or off.")).toBeVisible();
+  await expect(page.getByText("Plan your team’s capacity", { exact: false })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("test-release-save")));
   await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).held?.some((lock) => lock.name === "alignment-hub-browser-vault"))).toBe(false);
   await page.evaluate(() => window.dispatchEvent(new Event("test-toggle-standalone")));
@@ -437,7 +717,7 @@ test("temperature migration is saved once and survives old and new snapshot impo
     }
   };
   await assertTemperatures();
-  await expect(page.locator(".member-card").getByRole("status").first()).toHaveText("11 / 10 pts");
+  await expect(page.locator(".member-card").getByRole("status").first()).toHaveText("11.1 / 10 pts");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.locator("#settings-estimate-min")).toHaveValue("1");
   await expect(page.locator("#settings-estimate-max")).toHaveValue("4");
@@ -545,6 +825,11 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
   const quarter = await page.locator("#planning-quarter option").first().evaluate((option: HTMLOptionElement) => option.value);
   await page.locator("#planning-quarter").selectOption(quarter);
   await page.getByRole("button", { name: /Show customers for Snapshot Member/ }).click();
+  await page.getByRole("button", { name: "Notes for Snapshot Customer" }).click();
+  await page.getByLabel("New note").fill("Portable customer note");
+  await page.getByRole("button", { name: "Add note" }).click();
+  await page.getByRole("dialog", { name: "Snapshot Customer" }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
   await page.getByRole("button", { name: "Share snapshot" }).click();
   await page.getByRole("button", { name: "Generate unique passphrase" }).click();
   expect((await page.getByLabel("Passphrase", { exact: true }).inputValue()).length).toBe(32);
@@ -557,6 +842,7 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
   const snapshot = await readFile(await download.path());
   expect(snapshot.toString()).not.toContain("Snapshot Member");
   expect(snapshot.toString()).not.toContain("Snapshot Customer");
+  expect(snapshot.toString()).not.toContain("Portable customer note");
 
   const profile = testInfo.outputPath("desktop-profile");
   const desktop = await electron.launch({ args: [".", `--user-data-dir=${profile}`] });
@@ -610,6 +896,17 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
     await expect(app.getByText("Snapshot Member", { exact: true }).first()).toBeVisible();
     await expect(app.getByText("Existing Desktop Member")).toHaveCount(0);
     await expect(app.getByText("Snapshot Customer", { exact: true }).first()).toBeVisible();
+    await app.getByRole("button", { name: "Notes for Snapshot Customer" }).click();
+    const notes = app.getByRole("dialog", { name: "Snapshot Customer" });
+    await expect(notes.getByText("Portable customer note")).toBeVisible();
+    await app.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: (text: string) => { (window as Window & { copiedNote?: string }).copiedNote = text; return Promise.resolve(); },
+      } });
+    });
+    await notes.getByRole("button", { name: "Copy note 1" }).click();
+    expect(await app.evaluate(() => (window as Window & { copiedNote?: string }).copiedNote)).toBe("Portable customer note");
+    await notes.getByRole("button", { name: "Close", exact: true }).click();
     expect(await app.evaluate(() => localStorage.getItem("capacity-members"))).toBeNull();
     await expect(app.locator("#planning-quarter")).toHaveValue(quarter);
     await expect(app.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
@@ -658,6 +955,23 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
       try { return (await readFile(exportPath)).length > 0; } catch { return false; }
     }).toBe(true);
     expect((await readFile(exportPath)).toString()).not.toContain("Snapshot Member");
+    const partial = await encryptSnapshot({
+      version: 2, kind: "customers",
+      customers: [{ id: "c2", name: "Desktop Added Customer", image: "", memberId: "m1", temperature: 2, temperatureScale: 5, tickets: {} }],
+    }, "snapshot passphrase");
+    await app.getByRole("button", { name: "Cancel", exact: true }).click();
+    await app.getByRole("button", { name: "Share snapshot" }).click();
+    await app.getByRole("button", { name: "Import", exact: true }).click();
+    await app.getByLabel("Snapshot file").setInputFiles({ name: "customers.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(partial) });
+    await app.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+    await app.getByRole("button", { name: "Unlock snapshot" }).click();
+    await app.getByRole("radio", { name: /Merge/ }).check();
+    await app.getByRole("button", { name: "Merge data" }).click();
+    await app.getByLabel("App passphrase", { exact: true }).fill("desktop vault passphrase");
+    await app.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(app.getByText("Snapshot Customer", { exact: true }).first()).toBeVisible();
+    await expect(app.getByText("Desktop Added Customer", { exact: true }).first()).toBeVisible();
+    await expect(app.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
   } finally {
     await desktop.close();
   }
