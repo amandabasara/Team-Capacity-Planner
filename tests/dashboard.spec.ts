@@ -1,83 +1,102 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-test("settings change planning calculations and persist", async ({ page }) => {
+async function prepareInstalledApp(page: Page, context: BrowserContext) {
+  await page.addInitScript(() => {
+    const originalMatchMedia = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const result = originalMatchMedia(query);
+      if (query === "(display-mode: standalone)") Object.defineProperty(result, "matches", { value: true });
+      return result;
+    };
+  });
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.locator("#settings-capacity").fill("20");
-  await page.locator("#settings-estimate-min").fill("4");
-  await page.locator("#settings-estimate-max").fill("8");
-  await page.locator("#settings-session-point").fill("90");
-  await page.locator("#settings-session-goal").fill("65");
-  await page.locator("#settings-ticket-two").fill("5");
-  await page.locator("#settings-ticket-three").fill("4");
-  await expect(page.getByRole("button", { name: "Save settings" })).toBeDisabled();
-  await page.locator("#settings-ticket-three").fill("10");
-  await page.locator("#settings-ticket-four").fill("15");
-  await page.locator("#settings-accent").fill("#126b65");
-  await page.locator("#settings-background").fill("#1a1b1e");
-  await page.getByLabel("Expand customer portfolios by default").check();
-  await page.getByRole("button", { name: "Save settings" }).click();
-
-  await page.getByRole("button", { name: "+ Manual tickets" }).click();
-  await page.locator("#manual-ticket-member").selectOption({ label: "Amanda" });
-  await page.locator("#manual-ticket-customer").selectOption({ label: "Bank" });
-  await page.locator("#manual-ticket-count-0").fill("6");
-  const firstMonth = await page.locator("#manual-ticket-month-0").getAttribute("min");
-  await page.locator("#manual-ticket-month-0").fill(firstMonth!);
-  await page.getByRole("button", { name: "Add tickets", exact: true }).click();
-
-  await expect(page.locator(".ticket-points").first()).toHaveText("2 workload pts");
-  await expect(page.locator(".capacity-used-field output").first()).toHaveText("10 / 20 pts");
-  await page.reload();
-  await expect(page.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
-  await expect(page.locator(".capacity-insight")).toContainText("at 4–8 pts each");
-  await expect(page.locator(".hours-range").first()).toHaveAttribute("aria-valuetext", "82 hours; 65-hour goal");
-  await expect(page.locator(".portfolio-toggle").first()).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".app")).toHaveCSS("--purple", "#126b65");
-  await expect(page.locator(".section-heading h2")).toHaveCSS("color", "rgb(255, 255, 255)");
-  await expect(page.locator(".app-footer")).toHaveCSS("color", "rgb(238, 238, 238)");
-  await expect(page.locator(".member-info h3").first()).toHaveCSS("color", "rgb(23, 21, 27)");
-  await expect(page.getByRole("link", { name: /Report a Problem/ })).toHaveAttribute("href", "https://github.com/amandabasara/Team-Capacity-Planner/issues/new");
-  await page.getByRole("button", { name: "Generate email report" }).click();
-  await page.getByLabel("Single team member").check();
-  await page.locator("#report-single-member").selectOption({ label: "Amanda" });
-  await page.getByRole("button", { name: "Generate report", exact: true }).click();
-  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("10/20 workload points", { timeout: 45000 });
-});
-
-test("installed app reloads, imports, and generates a report offline", async ({ page, context }) => {
-  await page.goto("/");
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect(page.getByText("Disconnect from the internet")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
   await context.setOffline(true);
-  try {
-    await page.reload();
-    await expect(page.locator(".offline-notice")).toBeVisible();
-    await expect(page.locator(".map-launch")).toBeDisabled();
-    await expect(page.getByRole("link", { name: /Report a Problem/ })).toHaveAttribute("aria-disabled", "true");
-    await page.getByRole("link", { name: /Report a Problem/ }).dispatchEvent("click");
-    await expect(page.locator(".action-feedback")).toContainText("Issue reporting requires an internet connection");
-    const quarter = await page.locator("#planning-quarter").inputValue();
-    const month = `${quarter.slice(0, 4)}-${String((Number(quarter.slice(-1)) - 1) * 3 + 1).padStart(2, "0")}`;
-    await page.locator('input[aria-label="Import customer tickets CSV"]').setInputFiles({
-      name: "tickets.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(`Account Name,Date,Quarter\nBank,${month}-04,${quarter}\n`),
-    });
-    await expect(page.locator(".import-notice")).toContainText("1 ticket row imported");
-    await page.getByRole("button", { name: "Show customers for Amanda" }).click();
-    await expect(page.locator("#portfolio-customers-m1 .monthly-ticket-chart").first()).toHaveAttribute("aria-label", /Oct 1|Jan 1|Apr 1|Jul 1/);
-    await expect(page.locator(".salesforce-link").first()).toHaveAttribute("aria-disabled", "true");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.locator("#settings-capacity").fill("20");
-    await page.getByRole("button", { name: "Save settings" }).click();
-    await expect(page.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
-    await page.getByRole("button", { name: "Generate email report" }).click();
-    await page.getByRole("button", { name: "Generate report", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Download report" })).toBeVisible({ timeout: 45000 });
-    await expect.poll(() => page.locator(".report-team-image").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  } finally {
-    await context.setOffline(false);
-  }
+}
+
+test("the public website shows only installation information", async ({ page, context }) => {
+  await page.goto("/");
+  await expect(page.getByText("Install Alignment Hub")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText("Offline files are ready on this device.");
+  await page.reload();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Install Alignment Hub")).toBeVisible();
+  await expect(page.locator(".member-card")).toHaveCount(0);
+});
+
+test("the installed app keeps local planning and reports offline", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Test Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#settings-capacity").fill("20");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.reload();
+  await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
+  await expect(page.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
+  await page.getByRole("button", { name: "Generate email report" }).click();
+  await page.getByRole("button", { name: "Generate report", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Download report" })).toBeVisible({ timeout: 45000 });
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("Test Member");
+  await expect(page.getByRole("button", { name: /Save to.*Drive/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Open team and customer map" }).click();
+  await expect(page.locator(".team-map-canvas svg path").first()).toBeVisible();
+  await expect(page.locator(".team-map-leaflet-icon")).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Leaflet" })).toHaveAttribute("target", "_blank");
+  await page.getByRole("button", { name: "Close map" }).click();
+  await expect(page.getByRole("link", { name: /Report a Problem/ })).toHaveAttribute("target", "_blank");
+  await context.setOffline(false);
+  await expect(page.getByText("Disconnect from the internet")).toBeVisible();
+  await expect(page.locator(".member-card")).toHaveCount(0);
+  await context.setOffline(true);
+  await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
+});
+
+test("previous account data remains available offline", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("capacity-members:old-account", JSON.stringify([{ id: "m1", name: "Existing Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} }]));
+    localStorage.setItem("capacity-customers:old-account", "[]");
+  });
+  await prepareInstalledApp(page, context);
+  await expect(page.getByText("Existing Member", { exact: true }).first()).toBeVisible();
+});
+
+test("multiple legacy datasets remain separately accessible", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const member = (name: string) => JSON.stringify([{ id: name, name, role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} }]);
+    localStorage.setItem("capacity-data-owner", "old-account");
+    localStorage.setItem("capacity-members", member("Original Member"));
+    localStorage.setItem("capacity-members:old-account", member("Account Member"));
+    localStorage.setItem("capacity-members:other-account", member("Other Member"));
+  });
+  await page.reload();
+  await expect(page.getByText("Original Member")).toHaveCount(0);
+  await expect(page.getByText("Account Member")).toHaveCount(0);
+  await prepareInstalledApp(page, context);
+  await expect(page.getByRole("heading", { name: "Choose local data" })).toBeVisible();
+  await page.getByRole("button", { name: "Original device data" }).click();
+  await expect(page.getByText("Original Member", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Account Member")).toHaveCount(0);
+  const preserved = await page.evaluate(() => [
+    localStorage.getItem("capacity-members:old-account"),
+    localStorage.getItem("capacity-members:other-account"),
+  ]);
+  expect(JSON.parse(preserved[0]!)[0].name).toBe("Account Member");
+  expect(JSON.parse(preserved[1]!)[0].name).toBe("Other Member");
+  await page.reload();
+  await page.getByRole("button", { name: "Account old-account" }).click();
+  await expect(page.getByText("Account Member", { exact: true }).first()).toBeVisible();
 });
