@@ -44,6 +44,7 @@ For a partial import, **Replace** replaces the selected record type; **Merge** u
 - View team capacity, customer workload, session hours, renewal warnings, and an offline U.S. map based on [U.S. Census geography from us-atlas](https://github.com/topojson/us-atlas).
 - Adjust colors, capacity points, ticket thresholds, session goals, renewal warnings, and portfolio defaults in **Settings**.
 - Add or edit members and customers, flag customers, manage alignments, and import ticket or session-hour CSV files.
+- Use **Edit** beside a team member's session hours or a customer's ticket chart to correct the selected quarter's values or reset them to zero. Ticket edits include the quarter total and monthly counts; the monthly counts cannot exceed the total, which may include tickets without a month. Confirm a reset before it takes effect; other quarters are unchanged. Manual entries and imports are combined, so edits and resets affect both.
 - Add dated customer notes using **Notes** on a customer card or in the customer directory, including for unassigned customers. View, edit, delete, or copy individual notes, copy all notes for a customer, and export one customer's notes or all customer notes as text. Save a draft before copying or exporting it.
 - Generate and download HTML reports locally or open an email draft. Cloud-drive saving and online sign-in are disabled.
 
@@ -55,16 +56,18 @@ On-call automatically reserves 1% of every member's total capacity each quarter.
 
 For the selected quarter, the app adds up each member's workload:
 
-1. **Customer tickets:** For each assigned customer, the default is 0 points for 0 tickets, 0.5 for 1–9, 1 for 10–19, 1.5 for 20–30, and 2 for 31 or more.
+1. **Customer tickets:** For each assigned customer, the default is 0 points for 0 tickets, 1 for 1–9, 2 for 10–19, 3 for 20–29, 4 for 30–39, and 5 for 40 or more.
 2. **Customer temperature:** Add each assigned customer's temperature (1–5 points).
 3. **Session hours:** Add 1 point if the member has more than 50 hours that quarter; otherwise add 0.
 4. **On-call and additional responsibilities:** Add 1% of total capacity for on-call, plus 1% for each selected responsibility.
 
-Available capacity is total capacity minus workload, shown as a percentage rounded to the nearest whole number. It cannot fall below 0%. The default total is 10 points per member; ticket thresholds, the session-hour threshold, and total capacity can be changed in **Settings**.
+Available capacity is total capacity minus workload, shown as a percentage rounded to the nearest whole number. It cannot fall below 0%. The default total is 25 points per member for new dashboards; existing saved capacity settings stay unchanged. Ticket thresholds, the session-hour threshold, and total capacity can be changed in **Settings**.
 
-**Example:** With 10 total points, one customer with 12 tickets (1 point) and a temperature of 2 (2 points), 60 session hours (1 point), on-call (0.1 points), and two additional responsibilities (0.2 points), the workload is **4.3 points**. That leaves **5.7 points, or 57% available**.
+**Example:** With 25 total points, one customer with 12 tickets (2 points) and a temperature of 2 (2 points), 60 session hours (1 point), on-call (0.25 points), and two additional responsibilities (0.5 points), the workload is **5.75 points**. That leaves **19.25 points, or 77% available**.
 
-New settings default to 0–4 points per estimated customer; existing saved settings are unchanged. Customer temperature uses a 1–5 scale. Existing 1–10 temperatures are converted once by dividing by two and rounding up at half points (for example, 5 becomes 3 and 10 becomes 5). This also applies when importing older snapshots. The converted values change workload calculations. Older app versions use the 1–10 scale, so update all installations before sharing snapshots between them.
+Ticket points change workload calculations for existing dashboards. Previous default ticket cutoffs are updated to the new ranges; other saved cutoffs are retained, and the new 5-point cutoff is at least 40 tickets and above the 4-point cutoff. Older app versions use a different ticket scale, so update all installations before sharing snapshots between them.
+
+New settings default to 1–4 points per estimated customer; existing saved settings are unchanged. Customer temperature uses a 1–5 scale. Existing 1–10 temperatures are converted once by dividing by two and rounding up at half points (for example, 5 becomes 3 and 10 becomes 5). This also applies when importing older snapshots. The converted values change workload calculations. Older app versions use the 1–10 scale, so update all installations before sharing snapshots between them.
 
 Ticket CSV requires `Account Name`; each matching row adds one ticket. Optional `Date`, `Created Date`, `Opened Date`, or `Month` columns populate the monthly chart; optional `Quarter` selects the period.
 

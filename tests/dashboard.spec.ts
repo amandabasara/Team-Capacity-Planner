@@ -285,25 +285,25 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   }
   await page.getByRole("button", { name: "Add member", exact: true }).click();
   const member = page.locator(".member-card").filter({ hasText: "Responsibility Member" });
-  await expect(member.getByRole("status").first()).toHaveText("0.5 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("1.25 / 25 pts");
   await expect(member).toContainText("95% available");
-  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "9.5");
+  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "23.75");
 
   const editMember = async () => {
     await page.getByRole("button", { name: /TEAM MEMBERS/ }).click();
     await page.getByRole("button", { name: "Edit Responsibility Member" }).click();
   };
   await page.locator("#planning-quarter").selectOption(otherQuarter);
-  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("1 / 25 pts");
   await editMember();
   await expect(page.getByRole("checkbox", { name: /Backline/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).not.toBeChecked();
   await page.getByRole("checkbox", { name: /Team lead/ }).uncheck();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(member.getByRole("status").first()).toHaveText("0.3 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("0.75 / 25 pts");
   await page.locator("#planning-quarter").selectOption(quarter);
-  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("1 / 25 pts");
   await editMember();
   await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).toBeChecked();
   await page.getByRole("checkbox", { name: /Special project or working group/ }).uncheck();
@@ -360,30 +360,31 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
 });
 
-test("ticket thresholds use half-point tiers and on-call applies to existing members", async ({ page, context }) => {
+test("ticket thresholds use whole-point tiers and on-call applies to existing members", async ({ page, context }) => {
   await page.goto("/");
   await page.evaluate(() => {
     const now = new Date();
     const quarter = `${now.getFullYear()}-Q${Math.floor(now.getMonth() / 3) + 1}`;
     localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Ticket Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} }]));
-    localStorage.setItem("capacity-customers", JSON.stringify([0, 1, 9, 10, 19, 20, 30, 31].map((tickets) => ({
+    localStorage.setItem("capacity-customers", JSON.stringify([0, 1, 9, 10, 19, 20, 29, 30, 39, 40, 41].map((tickets) => ({
       id: `c${tickets}`, name: `Tickets ${tickets}`, image: "", memberId: "m1", temperature: 1, temperatureScale: 5, tickets: { [quarter]: tickets },
     }))));
   });
   await prepareInstalledApp(page, context);
   const member = page.locator(".member-card").filter({ hasText: "Ticket Member" });
-  await expect(member.getByRole("status").first()).toHaveText("16.1 / 10 pts");
+  await expect(member.getByRole("status").first()).toHaveText("41.25 / 25 pts");
   await expect(member).toContainText("Responsibilities (1% reserved): On-call (automatic)");
   await page.getByRole("button", { name: "Show customers for Ticket Member" }).click();
-  for (const [tickets, points] of [[0, 0], [1, 0.5], [9, 0.5], [10, 1], [19, 1], [20, 1.5], [30, 1.5], [31, 2]]) {
+  for (const [tickets, points] of [[0, 0], [1, 1], [9, 1], [10, 2], [19, 2], [20, 3], [29, 3], [30, 4], [39, 4], [40, 5], [41, 5]]) {
     await expect(member.locator(".customer").filter({ has: page.getByText(`Tickets ${tickets}`, { exact: true }) }).locator(".ticket-points")).toHaveText(`${points} workload pts`);
   }
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByLabel("1 point starting at tickets", { exact: true }).fill("8");
-  await page.getByLabel("1.5 points starting at tickets", { exact: true }).fill("18");
-  await page.getByLabel("2 points starting at tickets", { exact: true }).fill("30");
+  await page.getByLabel("2 points starting at tickets", { exact: true }).fill("8");
+  await page.getByLabel("3 points starting at tickets", { exact: true }).fill("18");
+  await page.getByLabel("4 points starting at tickets", { exact: true }).fill("28");
+  await page.getByLabel("5 points starting at tickets", { exact: true }).fill("38");
   await page.getByRole("button", { name: "Save settings" }).click();
-  for (const [tickets, points] of [[9, 1], [19, 1.5], [30, 2]]) {
+  for (const [tickets, points] of [[9, 2], [19, 3], [30, 4], [39, 5]]) {
     await expect(member.locator(".customer").filter({ has: page.getByText(`Tickets ${tickets}`, { exact: true }) }).locator(".ticket-points")).toHaveText(`${points} workload pts`);
   }
   await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
@@ -391,7 +392,161 @@ test("ticket thresholds use half-point tiers and on-call applies to existing mem
   await unlockBrowserVault(page);
   await expect(member).toContainText("Responsibilities (1% reserved): On-call (automatic)");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByLabel("1 point starting at tickets", { exact: true })).toHaveValue("8");
+  await expect(page.getByLabel("2 points starting at tickets", { exact: true })).toHaveValue("8");
+  await expect(page.getByLabel("5 points starting at tickets", { exact: true })).toHaveValue("38");
+});
+
+test("quarterly session hours and ticket counts can be edited and reset on dashboard cards", async ({ page, context }) => {
+  const date = new Date();
+  const quarterNumber = Math.floor(date.getMonth() / 3) + 1;
+  const quarter = `${date.getFullYear()}-Q${quarterNumber}`;
+  const otherQuarter = `${date.getFullYear()}-Q${quarterNumber === 1 ? 2 : 1}`;
+  const monthKeys = [1, 2, 3].map((offset) => `${date.getFullYear()}-${String((quarterNumber - 1) * 3 + offset).padStart(2, "0")}`);
+  const otherMonth = `${date.getFullYear()}-${otherQuarter.endsWith("Q1") ? "01" : "04"}`;
+  await page.goto("/");
+  await page.evaluate(({ quarter, otherQuarter, monthKeys, otherMonth }) => {
+    localStorage.setItem("capacity-members", JSON.stringify([
+      { id: "m1", name: "Edit Member", role: "Designated Support Engineer", quarterlyHours: { [quarter]: 25, [otherQuarter]: 7 } },
+    ]));
+    localStorage.setItem("capacity-customers", JSON.stringify([
+      { id: "c1", name: "Edit Customer", image: "", memberId: "m1", temperature: 1, temperatureScale: 5, tickets: { [quarter]: 10, [otherQuarter]: 8 }, ticketMonths: { [monthKeys[0]]: 3, [otherMonth]: 8 } },
+    ]));
+  }, { quarter, otherQuarter, monthKeys, otherMonth });
+  await prepareInstalledApp(page, context);
+  const member = page.locator(".member-card").filter({ hasText: "Edit Member" });
+  await page.getByLabel("Import session hours CSV").setInputFiles({
+    name: "hours.csv", mimeType: "text/csv", buffer: Buffer.from(`Member,Hours,Quarter\nEdit Member,15.5,${quarter}`),
+  });
+  await page.getByLabel("Import customer tickets CSV").setInputFiles({
+    name: "tickets.csv", mimeType: "text/csv", buffer: Buffer.from(`Account Name,Date,Quarter\nEdit Customer,${monthKeys[0]}-05,${quarter}\nEdit Customer,,${quarter}`),
+  });
+  await page.getByRole("button", { name: "+ Manual hours" }).click();
+  await page.getByLabel("Hours to add").fill("4");
+  await page.getByRole("button", { name: "Add hours", exact: true }).click();
+  await page.getByRole("button", { name: "+ Manual tickets" }).click();
+  await page.getByLabel("Team member", { exact: true }).selectOption("m1");
+  await page.getByLabel("Customer", { exact: true }).selectOption("c1");
+  await page.getByLabel("Ticket count", { exact: true }).fill("2");
+  await page.getByLabel("Month", { exact: true }).fill(monthKeys[1]);
+  await page.getByRole("button", { name: "Add tickets", exact: true }).click();
+  await expect(member.getByRole("meter", { name: "Edit Member session hours this quarter" })).toHaveAttribute("aria-valuenow", "19.5");
+  await page.getByRole("button", { name: "Show customers for Edit Member" }).click();
+  const customer = member.locator(".customer").filter({ hasText: "Edit Customer" });
+  await expect(customer).toContainText("Total: 14");
+
+  await member.getByRole("button", { name: "Edit session hours for Edit Member" }).click();
+  let dialog = page.getByRole("dialog", { name: "Edit session hours" });
+  await expect(dialog.getByText("includes both manual entries and CSV imports", { exact: false })).toBeVisible();
+  await expect(dialog.getByLabel("Quarterly session hours")).toHaveValue("19.5");
+  await dialog.getByLabel("Quarterly session hours").fill("51.5");
+  await dialog.getByRole("button", { name: "Save hours" }).click();
+  await expect(member.getByRole("meter", { name: "Edit Member session hours this quarter" })).toHaveAttribute("aria-valuenow", "51.5");
+  await customer.getByRole("button", { name: "Edit ticket counts for Edit Customer" }).click();
+  dialog = page.getByRole("dialog", { name: "Edit ticket counts" });
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("14");
+  await expect(dialog.locator(`#edit-ticket-${monthKeys[0]}`)).toHaveValue("4");
+  await expect(dialog.locator(`#edit-ticket-${monthKeys[1]}`)).toHaveValue("2");
+  await dialog.getByLabel("Quarter total").fill("5");
+  await dialog.getByRole("button", { name: "Save tickets" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("monthly counts cannot exceed");
+  await dialog.getByLabel("Quarter total").fill("20");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("8");
+  await dialog.getByRole("button", { name: "Save tickets" }).click();
+  await expect(customer).toContainText("Total: 20");
+  await expect(customer.locator(".ticket-points")).toHaveText("3 workload pts");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await expect(member.getByRole("meter", { name: "Edit Member session hours this quarter" })).toHaveAttribute("aria-valuenow", "51.5");
+  await expect(customer).toContainText("Total: 20");
+
+  await member.getByRole("button", { name: "Edit session hours for Edit Member" }).click();
+  dialog = page.getByRole("dialog", { name: "Edit session hours" });
+  await dialog.getByRole("button", { name: "Reset hours" }).click();
+  await dialog.getByRole("button", { name: "Cancel reset" }).click();
+  await expect(dialog.getByLabel("Quarterly session hours")).toHaveValue("51.5");
+  await dialog.getByRole("button", { name: "Reset hours" }).click();
+  await dialog.getByRole("button", { name: "Confirm reset" }).click();
+  await expect(member.getByRole("meter", { name: "Edit Member session hours this quarter" })).toHaveAttribute("aria-valuenow", "0");
+  await customer.getByRole("button", { name: "Edit ticket counts for Edit Customer" }).click();
+  dialog = page.getByRole("dialog", { name: "Edit ticket counts" });
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("20");
+  await expect(dialog.locator(`#edit-ticket-${monthKeys[0]}`)).toHaveValue("8");
+  await expect(dialog.locator(`#edit-ticket-${monthKeys[1]}`)).toHaveValue("2");
+  await dialog.getByRole("button", { name: "Reset tickets" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("including imported tickets");
+  await dialog.getByRole("button", { name: "Confirm reset" }).click();
+  await expect(customer).toContainText("Total: 0");
+  await expect(customer.locator(".ticket-points")).toHaveText("0 workload pts");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await expect(member.getByRole("meter", { name: "Edit Member session hours this quarter" })).toHaveAttribute("aria-valuenow", "0");
+  await expect(customer).toContainText("Total: 0");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const snapshot = await decryptSnapshot(await readFile(await (await download).path(), "utf8"), "snapshot passphrase");
+  if (snapshot.version !== 1) throw new Error("Expected a full snapshot.");
+  expect(snapshot.members[0].quarterlyHours).toMatchObject({ [quarter]: 0, [otherQuarter]: 7 });
+  expect(snapshot.customers[0].tickets).toMatchObject({ [quarter]: 0, [otherQuarter]: 8 });
+  expect(snapshot.customers[0].ticketMonths).toMatchObject({ [monthKeys[0]]: 0, [monthKeys[1]]: 0, [monthKeys[2]]: 0, [otherMonth]: 8 });
+});
+
+test("legacy settings and snapshots preserve capacity and migrate ticket thresholds", async ({ page, context }) => {
+  const legacySettings: Partial<typeof defaultSettings> = {
+    ...defaultSettings, capacityPoints: 10, ticketTwoStarts: 8, ticketThreeStarts: 18, ticketFourStarts: 10000,
+  };
+  delete legacySettings.ticketFiveStarts;
+  await page.goto("/");
+  await page.evaluate((settings) => localStorage.setItem("capacity-settings", JSON.stringify(settings)), legacySettings);
+  await prepareInstalledApp(page, context);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings-capacity")).toHaveValue("10");
+  await expect(page.locator("#settings-ticket-four")).toHaveValue("10000");
+  await expect(page.locator("#settings-ticket-five")).toHaveValue("10001");
+  await page.locator("#settings-ticket-five").fill("10000");
+  await expect(page.getByRole("button", { name: "Save settings" })).toBeDisabled();
+  await page.locator("#settings-ticket-five").fill("10001");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const exported = await decryptSnapshot(await readFile(await (await download).path(), "utf8"), "snapshot passphrase");
+  if (exported.version !== 1) throw new Error("Expected a full snapshot.");
+  expect(exported.settings.capacityPoints).toBe(10);
+  expect(exported.settings.ticketFiveStarts).toBe(10001);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const quarter = await page.locator("#planning-quarter").inputValue();
+  const oldSettings = { ...legacySettings, ticketTwoStarts: 10, ticketThreeStarts: 20, ticketFourStarts: 31 };
+  const payload = JSON.stringify({ version: 1, members: [], customers: [], settings: oldSettings, view: { quarter, portfolioOverrides: {} } });
+  const password = "snapshot passphrase";
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const keyMaterial = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" }, keyMaterial, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("alignment-hub-snapshot-v1") }, key, new TextEncoder().encode(payload));
+  const legacySnapshot = JSON.stringify({
+    format: "alignment-hub-snapshot", version: 1, iterations: 600000,
+    salt: Buffer.from(salt).toString("base64"), iv: Buffer.from(iv).toString("base64"), ciphertext: Buffer.from(ciphertext).toString("base64"),
+  });
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles({ name: "legacy.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(legacySnapshot) });
+  await page.getByLabel("Passphrase", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings-capacity")).toHaveValue("10");
+  await expect(page.locator("#settings-ticket-four")).toHaveValue("30");
+  await expect(page.locator("#settings-ticket-five")).toHaveValue("40");
 });
 
 test("browser vault encrypts local data, locks on reload, and blocks outgoing requests", async ({ page, context }) => {
@@ -610,7 +765,7 @@ for (const kind of ["customers", "members"] as const) {
 
     await importData("merge");
     const merged = await exportFull();
-    expect(merged.settings.capacityPoints).toBe(10);
+    expect(merged.settings.capacityPoints).toBe(25);
     expect(merged.view.quarter).toBe(originalQuarter);
     if (kind === "members") {
       expect(merged.members.map((item) => item.name)).toEqual(["Updated Member", "Other Member", "New Member"]);
@@ -625,7 +780,7 @@ for (const kind of ["customers", "members"] as const) {
 
     await importData("replace");
     const replaced = await exportFull();
-    expect(replaced.settings.capacityPoints).toBe(10);
+    expect(replaced.settings.capacityPoints).toBe(25);
     expect(replaced.view.quarter).toBe(originalQuarter);
     if (kind === "members") {
       expect(replaced.members.map((item) => item.name)).toEqual(["Updated Member", "New Member"]);
@@ -717,7 +872,7 @@ test("temperature migration is saved once and survives old and new snapshot impo
     }
   };
   await assertTemperatures();
-  await expect(page.locator(".member-card").getByRole("status").first()).toHaveText("11.1 / 10 pts");
+  await expect(page.locator(".member-card").getByRole("status").first()).toHaveText("11.25 / 25 pts");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.locator("#settings-estimate-min")).toHaveValue("1");
   await expect(page.locator("#settings-estimate-max")).toHaveValue("4");

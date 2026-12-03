@@ -136,6 +136,10 @@
 .field-hint { margin: 0 0 6px; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .app input[type="number"], .add-row input { width: 100%; min-width: 0; height: 35px; padding: 7px 9px; border: 1px solid #d9d6de; border-radius: 3px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
 .scale-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.scale-actions { display: flex; align-items: center; gap: 6px; }
+.data-edit-button { padding: 4px 7px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 10px; font-weight: 650; cursor: pointer; }
+.data-modal-actions { flex-wrap: wrap; }
+.data-number-input { width: 100%; min-height: 36px; padding: 7px 9px; border: 1px solid #d9d6de; border-radius: 3px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
 .scale-heading .field-label { margin: 13px 0 3px; }
 .scale-heading output { color: var(--ink); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .session-hours-field { margin-top: 0; border-bottom: 0; }

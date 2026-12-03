@@ -28,7 +28,7 @@ const responsibilities: { value: Responsibility; label: string }[] = [
 ];
 const projectResponsibility = "Special project or working group";
 
-type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
+type ActionDialog = "manual-ticket" | "manual-hours" | "edit-tickets" | "edit-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
 type DeleteRequest = { type: "member" | "customer"; id: string } | null;
 type ReportScope = "team" | "single" | "several";
@@ -288,10 +288,11 @@ function readImageAsDataUrl(file: File) {
 
 function ticketPoints(tickets: number, settings: DashboardSettings) {
   if (tickets <= 0) return 0;
-  if (tickets < settings.ticketTwoStarts) return 0.5;
-  if (tickets < settings.ticketThreeStarts) return 1;
-  if (tickets < settings.ticketFourStarts) return 1.5;
-  return 2;
+  if (tickets < settings.ticketTwoStarts) return 1;
+  if (tickets < settings.ticketThreeStarts) return 2;
+  if (tickets < settings.ticketFourStarts) return 3;
+  if (tickets < settings.ticketFiveStarts) return 4;
+  return 5;
 }
 
 function renewalApproaching(renewalDate: string | undefined, renewalDays: number) {
@@ -433,6 +434,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [manualTicketCustomerId, setManualTicketCustomerId] = useState("");
   const [manualHoursCount, setManualHoursCount] = useState("");
   const [manualHoursMemberId, setManualHoursMemberId] = useState("");
+  const [editDataId, setEditDataId] = useState("");
+  const [editHoursCount, setEditHoursCount] = useState("");
+  const [editTicketTotal, setEditTicketTotal] = useState("");
+  const [editTicketMonths, setEditTicketMonths] = useState<Record<string, string>>({});
+  const [confirmDataReset, setConfirmDataReset] = useState(false);
+  const [editDataError, setEditDataError] = useState("");
   const [emailReport, setEmailReport] = useState<ReportSnapshot | null>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [reportScope, setReportScope] = useState<ReportScope>("team");
@@ -721,6 +728,66 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setManualHoursMemberId(members[0]?.id ?? "");
     setManualHoursCount("");
     setActiveDialog("manual-hours");
+  }
+
+  function openEditHours(member: Member) {
+    setEditDataId(member.id);
+    setEditHoursCount(String(member.quarterlyHours[quarter] ?? 0));
+    setConfirmDataReset(false);
+    setEditDataError("");
+    setActiveDialog("edit-hours");
+  }
+
+  function saveHours(reset = false) {
+    const member = members.find((item) => item.id === editDataId);
+    const hours = reset ? 0 : Number(editHoursCount);
+    if (!member) {
+      setEditDataError("This team member is no longer available.");
+      return;
+    }
+    if ((!reset && !editHoursCount.trim()) || !Number.isFinite(hours) || hours < 0 || hours > 100) {
+      setEditDataError("Enter session hours between 0 and 100.");
+      return;
+    }
+    setMembers((all) => all.map((item) => item.id === member.id
+      ? { ...item, quarterlyHours: { ...item.quarterlyHours, [quarter]: hours } }
+      : item));
+    setActiveDialog(null);
+    showFeedback(`${member.name}'s session hours updated to ${hours} for ${quarter}.`);
+  }
+
+  function openEditTickets(customer: Customer) {
+    setEditDataId(customer.id);
+    setEditTicketTotal(String(customer.tickets[quarter] ?? 0));
+    setEditTicketMonths(Object.fromEntries(quarterMonths(quarter).map(({ key }) => [key, String(customer.ticketMonths?.[key] ?? 0)])));
+    setConfirmDataReset(false);
+    setEditDataError("");
+    setActiveDialog("edit-tickets");
+  }
+
+  function saveTickets(reset = false) {
+    const customer = customers.find((item) => item.id === editDataId);
+    const months = quarterMonths(quarter);
+    const total = reset ? 0 : Number(editTicketTotal);
+    const counts = months.map(({ key }) => reset ? 0 : Number(editTicketMonths[key]));
+    if (!customer || months.length !== 3) {
+      setEditDataError("The customer or selected quarter is no longer available.");
+      return;
+    }
+    if ((!reset && (!editTicketTotal.trim() || months.some(({ key }) => !editTicketMonths[key]?.trim())))
+      || !Number.isSafeInteger(total) || total < 0 || counts.some((count) => !Number.isSafeInteger(count) || count < 0)) {
+      setEditDataError("Enter non-negative whole numbers for the total and each month.");
+      return;
+    }
+    if (counts.reduce((sum, count) => sum + count, 0) > total) {
+      setEditDataError("The monthly counts cannot exceed the quarter total.");
+      return;
+    }
+    updateCustomer(customer.id, {
+      tickets: { ...customer.tickets, [quarter]: total },
+      ticketMonths: { ...customer.ticketMonths, ...Object.fromEntries(months.map(({ key }, index) => [key, counts[index]])) },
+    }, `${customer.name}'s ticket counts updated for ${quarter}.`);
+    setActiveDialog(null);
   }
 
   function openAddMemberDialog() {
@@ -1120,8 +1187,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
 
             <div className="session-hours-field">
               <div className="scale-heading">
-                <label className="field-label" htmlFor={`hours-${member.id}`}>Session Hours this Quarter</label>
-                <output htmlFor={`hours-${member.id}`}>{sessionHours} hrs</output>
+                <span className="field-label">Session Hours this Quarter</span>
+                <div className="scale-actions"><output>{sessionHours} hrs</output>{!isGeneratingReport && <button type="button" className="data-edit-button" aria-label={`Edit session hours for ${member.name}`} onClick={() => openEditHours(member)}>Edit</button>}</div>
               </div>
               <p className="field-hint">Quarterly session-hour plan.</p>
               <div
@@ -1132,7 +1199,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                 aria-valuemax={100}
                 aria-valuenow={sessionHours}
                 aria-valuetext={`${sessionHours} hours; ${settings.sessionGoal}-hour goal`}
-                title="Session hours are set by the quarterly CSV import."
+                title="Session hours can be entered manually or imported."
               >
                 <span className="hours-progress" style={{ width: `${sessionHours}%` }} />
                 <span className="goal-marker" style={{ left: `${settings.sessionGoal}%` }} tabIndex={0} aria-label={`${settings.sessionGoal}-hour Key Performance Indicator goal`} title={`Key Performance Indicator: target ${settings.sessionGoal} session hours per quarter.`}>
@@ -1243,7 +1310,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                   <div className="ticket-scale-field">
                     <div className="scale-heading">
                       <span className="field-label">Tickets by month</span>
-                      <output>Total: {tickets}</output>
+                      <div className="scale-actions"><output>Total: {tickets}</output>{!isGeneratingReport && <button type="button" className="data-edit-button" aria-label={`Edit ticket counts for ${customer.name}`} onClick={() => openEditTickets(customer)}>Edit</button>}</div>
                     </div>
                     <p className="field-hint">Monthly counts from dated CSV rows and manual entries.</p>
                     <div className="monthly-ticket-chart" role="img" aria-label={`${customer.name} monthly tickets in ${quarter}: ${monthlyTickets.map((month) => `${month.label} ${month.count}`).join(", ")}`}>
@@ -1320,11 +1387,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                 <NumberSetting id="settings-session-point" label="Session point after hours" value={settingsDraft.sessionPointAfter} min={0} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionPointAfter: value }))} />
                 <NumberSetting id="settings-session-goal" label="Session goal (hours)" value={settingsDraft.sessionGoal} min={1} max={100} onChange={(value) => setSettingsDraft((current) => ({ ...current, sessionGoal: value }))} />
                 <NumberSetting id="settings-renewal" label="Renewal warning (days)" value={settingsDraft.renewalDays} min={1} max={365} onChange={(value) => setSettingsDraft((current) => ({ ...current, renewalDays: value }))} />
-                <NumberSetting id="settings-ticket-two" label="1 point starting at tickets" value={settingsDraft.ticketTwoStarts} min={2} max={9998} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketTwoStarts: value }))} />
-                <NumberSetting id="settings-ticket-three" label="1.5 points starting at tickets" value={settingsDraft.ticketThreeStarts} min={3} max={9999} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketThreeStarts: value }))} />
-                <NumberSetting id="settings-ticket-four" label="2 points starting at tickets" value={settingsDraft.ticketFourStarts} min={4} max={10000} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFourStarts: value }))} />
+                <NumberSetting id="settings-ticket-two" label="2 points starting at tickets" value={settingsDraft.ticketTwoStarts} min={2} max={9998} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketTwoStarts: value }))} />
+                <NumberSetting id="settings-ticket-three" label="3 points starting at tickets" value={settingsDraft.ticketThreeStarts} min={3} max={9999} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketThreeStarts: value }))} />
+                <NumberSetting id="settings-ticket-four" label="4 points starting at tickets" value={settingsDraft.ticketFourStarts} min={4} max={10000} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFourStarts: value }))} />
+                <NumberSetting id="settings-ticket-five" label="5 points starting at tickets" value={settingsDraft.ticketFiveStarts} min={5} max={10001} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFiveStarts: value }))} />
               </div>
-              <p className="field-hint">Ticket thresholds must increase; zero tickets are 0 points, and the first tier is 0.5 points.</p>
+              <p className="field-hint">Ticket thresholds must increase; zero tickets are 0 points, and the first tier is 1 point.</p>
             </fieldset>
             <label className="settings-checkbox"><input type="checkbox" checked={settingsDraft.expandPortfolios} onChange={(event) => setSettingsDraft((current) => ({ ...current, expandPortfolios: event.target.checked }))} /> Expand customer portfolios by default</label>
             {!validSettings(settingsDraft) && <p className="settings-error" role="alert">Enter values within the allowed ranges, use increasing ticket thresholds, and keep the estimate minimum at or below its maximum.</p>}
@@ -1345,6 +1413,46 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
               {members.filter((member) => member.id !== customers.find((customer) => customer.id === movingCustomerId)?.memberId).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select></div>
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button" disabled={!moveToMemberId}>Move customer</button></div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "edit-hours" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="edit-hours-title" onSubmit={(event) => { event.preventDefault(); saveHours(); }}>
+            <span className="eyebrow">QUARTERLY DATA</span>
+            <h2 id="edit-hours-title">Edit session hours</h2>
+            <p className="modal-description">{members.find((member) => member.id === editDataId)?.name} · {quarter}. This total includes both manual entries and CSV imports.</p>
+            <label className="field-label" htmlFor="edit-hours-count">Quarterly session hours</label>
+            <input id="edit-hours-count" type="number" min="0" max="100" step="any" required value={editHoursCount} onChange={(event) => { setEditHoursCount(event.target.value); setConfirmDataReset(false); setEditDataError(""); }} />
+            {editDataError && <p className="settings-error" role="alert">{editDataError}</p>}
+            {confirmDataReset && <p className="settings-error" role="alert">Reset all session hours for this member in {quarter}, including imported hours?</p>}
+            <div className="modal-actions data-modal-actions">
+              {confirmDataReset ? <><button type="button" className="danger-button" onClick={() => saveHours(true)}>Confirm reset</button><button type="button" className="cancel-button" onClick={() => setConfirmDataReset(false)}>Cancel reset</button></> : <button type="button" className="cancel-button" onClick={() => setConfirmDataReset(true)}>Reset hours</button>}
+              <button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Save hours</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeDialog === "edit-tickets" && (
+        <div className="modal-backdrop">
+          <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="edit-tickets-title" onSubmit={(event) => { event.preventDefault(); saveTickets(); }}>
+            <span className="eyebrow">QUARTERLY DATA</span>
+            <h2 id="edit-tickets-title">Edit ticket counts</h2>
+            <p className="modal-description">{customers.find((customer) => customer.id === editDataId)?.name} · {quarter}. Counts include both manual entries and CSV imports. The quarter total can include tickets without a month.</p>
+            <label className="field-label" htmlFor="edit-ticket-total">Quarter total</label>
+            <input id="edit-ticket-total" type="number" min="0" step="1" required value={editTicketTotal} onChange={(event) => { setEditTicketTotal(event.target.value); setConfirmDataReset(false); setEditDataError(""); }} />
+            {quarterMonths(quarter).map(({ key, label }) => <div key={key}>
+              <label className="field-label" htmlFor={`edit-ticket-${key}`}>{label} tickets</label>
+              <input id={`edit-ticket-${key}`} className="data-number-input" type="number" min="0" step="1" required value={editTicketMonths[key] ?? ""} onChange={(event) => { const value = event.currentTarget.value; setEditTicketMonths((current) => ({ ...current, [key]: value })); setConfirmDataReset(false); setEditDataError(""); }} />
+            </div>)}
+            {editDataError && <p className="settings-error" role="alert">{editDataError}</p>}
+            {confirmDataReset && <p className="settings-error" role="alert">Reset all ticket counts for this customer in {quarter}, including imported tickets?</p>}
+            <div className="modal-actions data-modal-actions">
+              {confirmDataReset ? <><button type="button" className="danger-button" onClick={() => saveTickets(true)}>Confirm reset</button><button type="button" className="cancel-button" onClick={() => setConfirmDataReset(false)}>Cancel reset</button></> : <button type="button" className="cancel-button" onClick={() => setConfirmDataReset(true)}>Reset tickets</button>}
+              <button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button">Save tickets</button>
+            </div>
           </form>
         </div>
       )}

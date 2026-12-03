@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { validSettings } from "./settings";
+import { normalizeTicketThresholds, validSettings } from "./settings";
 import { storage } from "./storage";
 
 const numberMap = z.record(z.string(), z.number().finite());
@@ -47,11 +47,12 @@ const settingsSchema = z.object({
   ticketTwoStarts: z.number(),
   ticketThreeStarts: z.number(),
   ticketFourStarts: z.number(),
+  ticketFiveStarts: z.number().optional(),
   sessionPointAfter: z.number(),
   sessionGoal: z.number(),
   renewalDays: z.number(),
   expandPortfolios: z.boolean(),
-}).refine(validSettings);
+}).transform(normalizeTicketThresholds).refine(validSettings);
 const snapshotSchema = z.object({
   version: z.literal(1),
   members: z.array(memberSchema),
