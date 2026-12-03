@@ -1351,9 +1351,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                           <button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button>
                     </div>
                     <div className="customer-shortcuts">
-                      {slackUrl && <a className="customer-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={14} aria-hidden="true" /> Slack</a>}
-                      {salesforceUrl && <a className="customer-slack" href={salesforceUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce for ${customer.name}`} title="Opens Salesforce in your browser"><ExternalLink size={14} aria-hidden="true" /> Salesforce</a>}
-                      <button type="button" className="customer-notes-button" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}>Notes ({customer.notes?.length ?? 0})</button>
+                      {slackUrl && <a className="customer-shortcut customer-shortcut-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={13} aria-hidden="true" /> Slack</a>}
+                      {salesforceUrl && <a className="customer-shortcut customer-shortcut-salesforce" href={salesforceUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce for ${customer.name}`} title="Opens Salesforce in your browser"><ExternalLink size={13} aria-hidden="true" /> Salesforce</a>}
+                      <button type="button" className="customer-shortcut customer-shortcut-notes" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}><NotebookText size={13} aria-hidden="true" /> Notes ({customer.notes?.length ?? 0})</button>
                     </div>
                   </div>
                       <div className="temperature-control">

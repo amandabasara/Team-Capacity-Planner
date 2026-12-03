@@ -10,6 +10,7 @@ export default function BrowserApp() {
   const [status, setStatus] = useState<{ exists: boolean; hasLegacy: boolean } | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -77,8 +78,9 @@ export default function BrowserApp() {
     {status?.hasLegacy && <p role="status">Older unencrypted browser data remains on this device. {status.exists ? "It was not deleted when the vault was created." : "It will be copied into the encrypted vault without deleting the original."} See the security instructions before removing it.</p>}
     {error && <p role="alert">{error}</p>}
     {status && <form className="vault-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <label>App passphrase<input type="password" autoComplete={status.exists ? "current-password" : "new-password"} maxLength={1024} required value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
-      {!status.exists && <label>Confirm app passphrase<input type="password" autoComplete="new-password" maxLength={1024} required value={confirm} onChange={(event) => setConfirm(event.currentTarget.value)} /></label>}
+      <label>App passphrase<input type={showPassword ? "text" : "password"} autoComplete={status.exists ? "current-password" : "new-password"} maxLength={1024} required value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
+      {!status.exists && <label>Confirm app passphrase<input type={showPassword ? "text" : "password"} autoComplete="new-password" maxLength={1024} required value={confirm} onChange={(event) => setConfirm(event.currentTarget.value)} /></label>}
+      <label className="vault-show-password"><input type="checkbox" checked={showPassword} onChange={(event) => setShowPassword(event.currentTarget.checked)} /> Show passphrase</label>
       <button className="install-button" type="submit" disabled={busy}>{busy ? "Working…" : status.exists ? "Unlock" : "Create encrypted vault"}</button>
     </form>}
   </section></main>;

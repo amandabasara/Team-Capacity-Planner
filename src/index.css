@@ -35,4 +35,6 @@ h1, h2, h3 { font-family: "Space Grotesk", "Avenir Next", sans-serif; }
 .install-footer a { color: #56377a; }
 .vault-form { display: grid; gap: 12px; margin-top: 18px; }
 .vault-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
-.vault-form input { width: 100%; padding: 9px; border: 1px solid #d9d6de; border-radius: 4px; font: inherit; }
+.vault-form input:not([type="checkbox"]) { width: 100%; padding: 9px; border: 1px solid #d9d6de; border-radius: 4px; font: inherit; }
+.vault-form .vault-show-password { display: flex; align-items: center; gap: 8px; color: #59555f; font-weight: 500; cursor: pointer; }
+.vault-show-password input { margin: 0; accent-color: #56377a; }

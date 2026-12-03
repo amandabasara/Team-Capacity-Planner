@@ -99,7 +99,7 @@ export default function SnapshotDialog({ snapshot, ownerId, onClose }: { snapsho
         {error && <p className="settings-error" role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}
         <div className="modal-actions">
-          <button type="button" className="cancel-button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="cancel-button" disabled={busy} onClick={onClose}>Close</button>
           {pending ? <button type="button" className="confirm-button" disabled={busy} onClick={() => { void importSnapshot(); }}>{pending.version === 1 || importMode === "replace" ? "Replace current data" : "Merge data"}</button> : <button type="submit" className="confirm-button" disabled={busy}>{busy ? "Working…" : mode === "export" ? "Download encrypted snapshot" : "Unlock snapshot"}</button>}
         </div>
       </form>

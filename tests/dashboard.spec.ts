@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { defaultSettings } from "../src/settings";
 import { decryptSnapshot, encryptSnapshot } from "../src/snapshot";
 
-async function prepareInstalledApp(page: Page, context: BrowserContext) {
+async function prepareInstalledApp(page: Page, context: BrowserContext, verifyPassphraseVisibility = false) {
   await page.addInitScript(() => {
     const originalMatchMedia = window.matchMedia.bind(window);
     let standalone = true;
@@ -25,6 +25,19 @@ async function prepareInstalledApp(page: Page, context: BrowserContext) {
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
   await page.getByLabel("App passphrase", { exact: true }).fill("browser vault passphrase");
   await page.getByLabel("Confirm app passphrase").fill("browser vault passphrase");
+  if (verifyPassphraseVisibility) {
+    const passphrase = page.getByLabel("App passphrase", { exact: true });
+    const confirmation = page.getByLabel("Confirm app passphrase");
+    await expect(passphrase).toHaveAttribute("type", "password");
+    await expect(confirmation).toHaveAttribute("type", "password");
+    await page.getByLabel("Show passphrase").check();
+    await expect(passphrase).toHaveAttribute("type", "text");
+    await expect(confirmation).toHaveAttribute("type", "text");
+    await expect(passphrase).toHaveValue("browser vault passphrase");
+    await page.getByLabel("Show passphrase").uncheck();
+    await expect(passphrase).toHaveAttribute("type", "password");
+    await expect(confirmation).toHaveAttribute("type", "password");
+  }
   await page.getByRole("button", { name: "Create encrypted vault" }).click();
   await expect(page.getByRole("heading", { name: "Protect Alignment Hub" })).toHaveCount(0);
   await context.setOffline(true);
@@ -201,7 +214,7 @@ test("customer notes persist, copy, export, and survive snapshots", async ({ pag
     } else {
       expect(JSON.stringify(decoded)).not.toContain("note");
     }
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
   }
   for (const scope of ["customers", "full"]) {
     await page.getByRole("button", { name: "Share snapshot" }).click();
@@ -519,7 +532,7 @@ test("customer Slack and Salesforce links can be added, edited, removed, and res
   if (data.version !== 2 || data.kind !== "customers") throw new Error("Expected customer data.");
   expect(data.customers[0].slackUrl).toBe("https://app.slack.com/client/T123/C456");
   expect(data.customers[0].salesforceUrl).toBe("https://example.salesforce.com/account/456");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
   dialog = await editCustomer();
   await dialog.getByLabel("Slack channel URL (optional)").clear();
   await dialog.getByLabel("Salesforce URL (optional)").clear();
@@ -696,7 +709,7 @@ test("legacy settings and snapshots preserve capacity and migrate ticket thresho
   if (exported.version !== 1) throw new Error("Expected a full snapshot.");
   expect(exported.settings.capacityPoints).toBe(10);
   expect(exported.settings.ticketFiveStarts).toBe(10001);
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
 
   const quarter = await page.locator("#planning-quarter").inputValue();
   const oldSettings = { ...legacySettings, ticketTwoStarts: 10, ticketThreeStarts: 20, ticketFourStarts: 31 };
@@ -725,7 +738,7 @@ test("legacy settings and snapshots preserve capacity and migrate ticket thresho
 });
 
 test("browser vault encrypts local data, locks on reload, and blocks outgoing requests", async ({ page, context }) => {
-  await prepareInstalledApp(page, context);
+  await prepareInstalledApp(page, context, true);
   await context.setOffline(false);
   await page.getByRole("button", { name: "Add team member" }).click();
   await page.locator("#new-member-name").fill("Private Browser Member");
@@ -757,6 +770,11 @@ test("browser vault encrypts local data, locks on reload, and blocks outgoing re
   expect(requests).toBe(0);
 
   await page.reload();
+  await expect(page.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "password");
+  await expect(page.getByLabel("Show passphrase")).not.toBeChecked();
+  await page.getByLabel("Show passphrase").check();
+  await expect(page.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "text");
+  await page.getByLabel("Show passphrase").uncheck();
   await page.getByLabel("App passphrase", { exact: true }).fill("incorrect passphrase");
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("incorrect");
@@ -850,7 +868,7 @@ test("importing a snapshot replaces encrypted browser data only after it is save
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
   const snapshot = await (await downloadPromise).path();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
   await addMember("Browser Later Member");
   await page.getByRole("button", { name: "Share snapshot" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
@@ -900,7 +918,7 @@ for (const kind of ["customers", "members"] as const) {
     if (decoded.version === 2 && decoded.kind === "customers") {
       expect(decoded.customers[0].salesforceUrl).toBe("https://example.salesforce.com/account/123");
     }
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
 
     const incoming = kind === "members"
       ? { version: 2 as const, kind, members: [{ ...members[0], name: "Updated Member" }, { ...members[1], id: "m3", name: "New Member" }] }
@@ -936,7 +954,7 @@ for (const kind of ["customers", "members"] as const) {
       const file = page.waitForEvent("download");
       await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
       const data = await decryptSnapshot(await readFile(await (await file).path(), "utf8"), "snapshot passphrase");
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
       if (data.version !== 1) throw new Error("Expected a full snapshot.");
       return data;
     };
@@ -990,7 +1008,7 @@ test("a failed partial snapshot import keeps the current dashboard open", async 
   await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException("Storage full", "QuotaExceededError"); }; });
   await page.getByRole("button", { name: "Replace current data" }).click();
   await expect(page.getByRole("dialog", { name: "Share a snapshot" }).getByText("Storage full")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByText("Existing Import Member", { exact: true }).first()).toBeVisible();
 });
 
@@ -1186,6 +1204,12 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
     await expect.poll(() => app.locator(".install-logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     await app.getByLabel("App passphrase", { exact: true }).fill("desktop vault passphrase");
     await app.getByLabel("Confirm app passphrase").fill("desktop vault passphrase");
+    await expect(app.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "password");
+    await app.getByLabel("Show passphrase").check();
+    await expect(app.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "text");
+    await expect(app.getByLabel("Confirm app passphrase")).toHaveAttribute("type", "text");
+    await app.getByLabel("Show passphrase").uncheck();
+    await expect(app.getByLabel("Confirm app passphrase")).toHaveAttribute("type", "password");
     await app.getByRole("button", { name: "Create encrypted vault" }).click();
     await expect(app.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     expect(await app.evaluate(() => navigator.onLine)).toBe(true);
@@ -1245,6 +1269,11 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
     await expect(app.locator("#planning-quarter")).toHaveValue(quarter);
     await expect(app.locator(".capacity-track").first()).toHaveAttribute("aria-valuemax", "20");
     await app.reload();
+    await expect(app.getByLabel("Show passphrase")).not.toBeChecked();
+    await expect(app.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "password");
+    await app.getByLabel("Show passphrase").check();
+    await expect(app.getByLabel("App passphrase", { exact: true })).toHaveAttribute("type", "text");
+    await app.getByLabel("Show passphrase").uncheck();
     await app.getByLabel("App passphrase", { exact: true }).fill("wrong vault password");
     await app.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(app.getByRole("alert")).toContainText("passphrase is incorrect");
@@ -1293,7 +1322,7 @@ test("encrypted PWA snapshots restore the dashboard in the desktop app", async (
       version: 2, kind: "customers",
       customers: [{ id: "c2", name: "Desktop Added Customer", image: "", memberId: "m1", temperature: 2, temperatureScale: 5, tickets: {} }],
     }, "snapshot passphrase");
-    await app.getByRole("button", { name: "Cancel", exact: true }).click();
+    await app.getByRole("dialog", { name: "Share a snapshot" }).getByRole("button", { name: "Close", exact: true }).click();
     await app.getByRole("button", { name: "Share snapshot" }).click();
     await app.getByRole("button", { name: "Import", exact: true }).click();
     await app.getByLabel("Snapshot file").setInputFiles({ name: "customers.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(partial) });

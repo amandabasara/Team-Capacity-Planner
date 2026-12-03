@@ -12,7 +12,7 @@ The install button is shown here with a simulated browser prompt; its availabili
 
 1. Visit [alignmenthub.app](https://alignmenthub.app) while online and wait for **Offline files are ready on this device**.
 2. Select **Install browser app** if shown. Otherwise use the browser's install menu; on macOS Safari, choose **File → Add to Dock**. Availability varies by browser and version.
-3. Open the installed app and create an app passphrase of at least 12 characters. The dashboard works with Wi-Fi on or off. Wait for saving to finish before closing it and export an encrypted snapshot as a backup.
+3. Open the installed app and create an app passphrase of at least 12 characters. Select **Show passphrase** if you need to check what you typed; make sure no one else can see your screen. The dashboard works with Wi-Fi on or off. Wait for saving to finish before closing it and export an encrypted snapshot as a backup.
 
 ![Browser vault setup screen](docs/screenshots/browser-vault.png)
 

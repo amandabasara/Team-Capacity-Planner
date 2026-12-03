@@ -11,6 +11,7 @@ export default function Desktop() {
   const [unlocked, setUnlocked] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -63,8 +64,9 @@ export default function Desktop() {
     {Object.keys(legacy).length > 0 && <p role="status">{exists ? "An older unencrypted desktop copy remains on this device." : "Existing desktop data will be copied into the encrypted vault. The old unencrypted copy will remain on this device."} See the security instructions before removing it.</p>}
     {error && <p role="alert">{error}</p>}
     {exists !== null && <form className="vault-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <label>App passphrase<input type="password" autoComplete={exists ? "current-password" : "new-password"} maxLength={1024} required value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
-      {!exists && <label>Confirm app passphrase<input type="password" autoComplete="new-password" maxLength={1024} required value={confirm} onChange={(event) => setConfirm(event.currentTarget.value)} /></label>}
+      <label>App passphrase<input type={showPassword ? "text" : "password"} autoComplete={exists ? "current-password" : "new-password"} maxLength={1024} required value={password} onChange={(event) => setPassword(event.currentTarget.value)} /></label>
+      {!exists && <label>Confirm app passphrase<input type={showPassword ? "text" : "password"} autoComplete="new-password" maxLength={1024} required value={confirm} onChange={(event) => setConfirm(event.currentTarget.value)} /></label>}
+      <label className="vault-show-password"><input type="checkbox" checked={showPassword} onChange={(event) => setShowPassword(event.currentTarget.checked)} /> Show passphrase</label>
       <button className="install-button" type="submit" disabled={busy}>{busy ? "Working…" : exists ? "Unlock" : "Create encrypted vault"}</button>
     </form>}
   </section></main>;
