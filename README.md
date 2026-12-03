@@ -83,6 +83,8 @@ Open the installed PWA online and allow it to update. Create a browser vault to 
 - Add or edit members and customers, flag customers, manage alignments, and import ticket or session-hour CSV files.
 - Generate and download HTML reports locally or open an email draft. Cloud-drive saving and online sign-in are disabled.
 
+New settings default to 1–4 points per estimated customer; existing saved settings are unchanged. Customer temperature uses a 1–5 scale. Existing 1–10 temperatures are converted once by dividing by two and rounding up at half points (for example, 5 becomes 3 and 10 becomes 5). This also applies when importing older snapshots. The converted values change workload calculations. Older app versions use the 1–10 scale, so update all installations before sharing snapshots between them.
+
 Ticket CSV requires `Account Name`; each matching row adds one ticket. Optional `Date`, `Created Date`, `Opened Date`, or `Month` columns populate the monthly chart; optional `Quarter` selects the period.
 
 ```csv

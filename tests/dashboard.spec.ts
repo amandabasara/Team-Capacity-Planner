@@ -1,6 +1,8 @@
 import { _electron as electron, expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { defaultSettings } from "../src/settings";
+import { encryptSnapshot } from "../src/snapshot";
 
 async function prepareInstalledApp(page: Page, context: BrowserContext) {
   await page.addInitScript(() => {
@@ -281,6 +283,88 @@ test("previous account data remains available offline", async ({ page, context }
   });
   await prepareInstalledApp(page, context);
   await expect(page.getByText("Existing Member", { exact: true }).first()).toBeVisible();
+});
+
+test("temperature migration is saved once and survives old and new snapshot imports", async ({ page, context }) => {
+  const member = { id: "m1", name: "Scale Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} };
+  const customers = [1, 4, 5, 10].map((temperature) => ({
+    id: `c${temperature}`, name: `Scale Customer ${temperature}`, image: "", memberId: "m1", temperature, tickets: {},
+  }));
+  await page.goto("/");
+  await page.evaluate(({ member, customers }) => {
+    localStorage.setItem("capacity-members", JSON.stringify([member]));
+    localStorage.setItem("capacity-customers", JSON.stringify(customers));
+  }, { member, customers });
+  await prepareInstalledApp(page, context);
+  const assertTemperatures = async () => {
+    await expect(page.getByRole("heading", { name: "Scale Member" })).toBeVisible();
+    if (await page.getByRole("button", { name: /Show customers for Scale Member/ }).count()) {
+      await page.getByRole("button", { name: /Show customers for Scale Member/ }).click();
+    }
+    for (const [original, converted] of [[1, 1], [4, 2], [5, 3], [10, 5]]) {
+      const slider = page.getByRole("slider", { name: `Scale Customer ${original} temperature` });
+      await expect(slider).toHaveValue(String(converted));
+      await expect(slider).toHaveAttribute("max", "5");
+      await expect(slider).toHaveAttribute("aria-valuetext", `${converted} out of 5`);
+    }
+  };
+  await assertTemperatures();
+  await expect(page.locator(".member-card").getByRole("status").first()).toHaveText("11 / 10 pts");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings-estimate-min")).toHaveValue("1");
+  await expect(page.locator("#settings-estimate-max")).toHaveValue("4");
+  await page.locator("#settings-estimate-min").fill("2");
+  await page.locator("#settings-estimate-max").fill("6");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await assertTemperatures();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.locator("#settings-estimate-min")).toHaveValue("2");
+  await expect(page.locator("#settings-estimate-max")).toHaveValue("6");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.getByRole("button", { name: "Generate email report" }).click();
+  await page.getByRole("button", { name: "Generate report", exact: true }).click();
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("Scale Customer 10 (0 tickets, temperature 5/5)");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  const quarter = await page.locator("#planning-quarter").inputValue();
+  const oldSnapshot = await encryptSnapshot({ version: 1, members: [member], customers, settings: defaultSettings, view: { quarter, portfolioOverrides: {} } }, "snapshot passphrase");
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles({ name: "old.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(oldSnapshot) });
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await assertTemperatures();
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const snapshot = await (await download).path();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles(snapshot);
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await assertTemperatures();
+  await page.getByRole("button", { name: "Add customer", exact: true }).click();
+  await page.getByLabel("Customer name").fill("New Scale Customer");
+  await page.getByRole("button", { name: "Add customer", exact: true }).last().click();
+  await page.getByLabel("Align a Customer").selectOption({ label: "New Scale Customer" });
+  await page.getByRole("button", { name: "Confirm alignment" }).click();
+  await expect(page.getByRole("slider", { name: "New Scale Customer temperature" })).toHaveValue("3");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await assertTemperatures();
+  await expect(page.getByRole("slider", { name: "New Scale Customer temperature" })).toHaveValue("3");
 });
 
 test("malformed legacy data is not replaced with an empty dashboard", async ({ page, context }) => {

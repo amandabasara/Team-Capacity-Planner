@@ -17,6 +17,7 @@ const customerSchema = z.object({
   image: z.string(),
   memberId: z.string(),
   temperature: z.number().finite(),
+  temperatureScale: z.literal(5).optional(),
   tickets: numberMap,
   renewalDate: z.string().optional(),
   ticketMonths: numberMap.optional(),
@@ -26,7 +27,8 @@ const customerSchema = z.object({
   supportPrograms: z.array(z.string()).optional(),
   backupCoverageTimezone: z.string().optional(),
   flagged: z.boolean().optional(),
-}).passthrough();
+}).passthrough().refine((customer) => customer.temperatureScale !== 5
+  || (Number.isInteger(customer.temperature) && customer.temperature >= 1 && customer.temperature <= 5));
 const settingsSchema = z.object({
   accentColor: z.string(),
   backgroundColor: z.string(),

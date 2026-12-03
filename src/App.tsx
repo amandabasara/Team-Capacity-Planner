@@ -255,7 +255,16 @@ function loadMembers(key = "capacity-members") {
 }
 
 function loadCustomers(key = "capacity-customers") {
-  return readSaved<Customer[]>(key, []);
+  return readSaved<Customer[]>(key, []).map((customer) => {
+    if (!Number.isFinite(customer.temperature) || (customer.temperatureScale !== undefined && customer.temperatureScale !== 5)) {
+      throw new Error(`Stored customer temperature is invalid: ${key}`);
+    }
+    if (customer.temperatureScale === 5) {
+      if (!Number.isInteger(customer.temperature) || customer.temperature < 1 || customer.temperature > 5) throw new Error(`Stored customer temperature is outside the 1–5 scale: ${key}`);
+      return customer;
+    }
+    return { ...customer, temperature: Math.max(1, Math.min(5, Math.round(customer.temperature / 2))), temperatureScale: 5 as const };
+  });
 }
 
 function readImageAsDataUrl(file: File) {
@@ -838,7 +847,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       const reportEstimatedMin = Math.floor(reportAvailablePoints / settings.estimateMaxPoints);
       const reportEstimatedMax = Math.floor(reportAvailablePoints / settings.estimateMinPoints);
       const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/10${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
+        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/5${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
       const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
@@ -1164,17 +1173,17 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                     </div>
                   </div>
                       <div className="temperature-control">
-                        <span className="temperature-value">{customer.temperature}<small>/10</small></span>
+                        <span className="temperature-value">{customer.temperature}<small>/5</small></span>
                         <div className="temperature-rail">
                           <span className="temperature-end cool">COOL</span>
                           <input
                             className="temp-slider"
                             type="range"
                             min="1"
-                            max="10"
+                            max="5"
                             value={customer.temperature}
                             aria-label={`${customer.name} temperature`}
-                            aria-valuetext={`${customer.temperature} out of 10`}
+                            aria-valuetext={`${customer.temperature} out of 5`}
                             onChange={(event) => updateCustomer(customer.id, { temperature: Number(event.target.value) })}
                           />
                           <span className="temperature-end hot">HOT</span>
@@ -1370,7 +1379,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
               setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined } : customer));
             } else setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
-              memberId: "", temperature: 5, tickets: {}, programs: newCustomerPrograms,
+              memberId: "", temperature: 3, temperatureScale: 5, tickets: {}, programs: newCustomerPrograms,
               renewalDate: newCustomerRenewalDate || undefined,
             }]);
             setActiveDialog(null);
