@@ -59,8 +59,8 @@ Session-hour CSV requires `Member` and `Hours`. Rows for a member and quarter ar
 
 ```csv
 Member,Hours,Quarter
-Alex Example,36,2026-Q4
-Alex Example,24,2026-Q4
+Maya Example,36,2026-Q4
+Maya Example,24,2026-Q4
 ```
 
 ## Build and publish
