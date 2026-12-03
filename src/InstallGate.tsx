@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import DataErrorBoundary from "./DataErrorBoundary";
 
 const Dashboard = lazy(() => import("./App"));
 
@@ -12,6 +13,17 @@ function isStandalone() {
     || ("standalone" in navigator && navigator.standalone === true);
 }
 
+function desktopDownloadUrl() {
+  const configured = import.meta.env.VITE_DESKTOP_DOWNLOAD_URL;
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    return url.protocol === "https:" ? url.href : false;
+  } catch {
+    return false;
+  }
+}
+
 export default function InstallGate() {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [standalone, setStandalone] = useState(isStandalone);
@@ -20,6 +32,7 @@ export default function InstallGate() {
   const [offlineReady, setOfflineReady] = useState(false);
   const [offlineUnavailable, setOfflineUnavailable] = useState(() => !("serviceWorker" in navigator));
   const [selectedProfile, setSelectedProfile] = useState<string | null | undefined>(undefined);
+  const downloadUrl = desktopDownloadUrl();
 
   useEffect(() => {
     const media = window.matchMedia("(display-mode: standalone)");
@@ -76,7 +89,7 @@ export default function InstallGate() {
       return <main className="install-page"><section className="install-panel"><h1>Choose local data</h1><p>More than one local dataset exists on this device. Choose which data to open; these profiles are not password-protected.</p>{profiles.map((profile) => <p key={profile === null ? "device" : `account:${profile}`}><button type="button" className="install-button" onClick={() => setSelectedProfile(profile)}>{profile ? `Account ${profile}` : "Original device data"}</button></p>)}</section></main>;
     }
     const profile = selectedProfile === undefined ? profiles[0] ?? null : selectedProfile;
-    return <Suspense fallback={<main className="install-page"><p>Loading offline app…</p></main>}><Dashboard storageOwnerId={profile} /></Suspense>;
+    return <DataErrorBoundary><Suspense fallback={<main className="install-page"><p>Loading offline app…</p></main>}><Dashboard storageOwnerId={profile} /></Suspense></DataErrorBoundary>;
   }
 
   return (
@@ -92,6 +105,7 @@ export default function InstallGate() {
         ) : (
           <>
             <p>Install Alignment Hub, then open the installed app while offline to use your dashboard.</p>
+            {downloadUrl ? <p><a href={downloadUrl} target="_blank" rel="noopener noreferrer">Download the desktop app</a> to use it without turning off Wi-Fi.</p> : <p>{downloadUrl === false ? "The desktop download link is misconfigured." : "Desktop downloads have not been published yet."}</p>}
             {installPrompt && online && (
               <button type="button" className="install-button" disabled={!offlineReady} onClick={async () => {
                 await installPrompt.prompt();

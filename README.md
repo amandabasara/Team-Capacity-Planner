@@ -1,87 +1,92 @@
 # Alignment Hub
 
-Alignment Hub is an installable, offline capacity-planning app. The public website only presents installation instructions.
+Alignment Hub is an offline capacity planner for macOS and Windows. The desktop app works with Wi-Fi on or off; its dashboard stores data locally in a passphrase-protected vault.
 
-See the [changelog](CHANGELOG.md) for notable project changes.
+![Desktop dashboard with fictional team and customer data](docs/screenshots/desktop-dashboard.png)
 
-## Install and use offline
+## Get started
 
-1. Visit the site while online and wait for “Offline files are ready.” Choose **Install app** if offered, or use your browser's install option. On iPhone and iPad, use Safari's Share menu and choose **Add to Home Screen**.
-2. Open the installed app while online and wait for its own “Offline files are ready” message, then disconnect from the internet. This matters on platforms where installed apps have separate storage from the browser. The dashboard is hidden while the browser reports an online connection and in ordinary browser tabs.
-3. Keep the installation and its browser storage to retain your data. New installations start with empty member and customer lists. Existing local data is retained; if several older account datasets exist, choose the one to open. These local profiles are not authenticated.
+1. Download a trusted desktop release when one is published. macOS supports Apple Silicon and Intel builds; Windows builds target x64. Unsigned builds may be blocked or show operating-system warnings.
+2. Open the app and create an app passphrase of at least 12 characters. Use a long, unique passphrase from a password manager.
+3. Add team members and customers. The app unlocks using the same passphrase whenever its window is reopened or reloaded.
+4. Export an encrypted snapshot as a backup. If you forget the app passphrase, the vault cannot be recovered; there is no password reset.
 
-Website links open outside the installed app where the platform supports it and require internet to load. Email drafts open the device's configured mail handler. Cloud-drive saving and online sign-in are disabled; reports can be downloaded locally. The offline U.S. map uses [U.S. Census geography from us-atlas](https://github.com/topojson/us-atlas).
+![Creating the encrypted desktop vault](docs/screenshots/desktop-vault.png)
 
-**Privacy limits:** The offline/installed check is a convenience, not a security boundary. Browsers can misreport connectivity, and a user can inspect or modify the downloaded app and device storage, including while online. The public website necessarily distributes the app code, and previously downloaded copies cannot be revoked remotely. Do not rely on this design to protect data from someone with access to the device or browser profile. Email drafts and exported reports can expose data if you choose to share them.
+The desktop app has no individual user accounts or automatic updates. Anyone with the app passphrase and access to the unlocked device can use the data. Check your trusted download source for security updates and install them manually.
 
-Records and settings are stored in browser site storage, not synchronized across devices or automatically backed up. Clearing site data, removing the installation, using private browsing, or browser storage restrictions can delete or isolate this data. Do not treat browser storage as encrypted or as a substitute for backups.
+To restore a snapshot after losing the vault passphrase, close the app and move `alignment-vault.json` from its app data folder to a safe backup location. Reopen the app, create a new vault, and import the snapshot. The restored data is only as recent as that snapshot; keep the old vault in case its passphrase is recovered.
+
+## Share or restore a snapshot
+
+1. Select **Share snapshot → Export**. Choose **Generate unique passphrase**, or enter a strong, unique passphrase twice, then download the file.
+2. Send the snapshot to the recipient and the passphrase through a separate trusted channel. Confirm the sender's identity separately; sharing a password does not prove who created a snapshot.
+3. The recipient selects **Share snapshot → Import**, chooses the file, and enters its passphrase. Import replaces their current data only after confirmation; export a backup first.
+
+Snapshots include members, customers, images, planning settings, the selected quarter, and expanded or collapsed portfolios. They do not include open dialogs or unsaved form entries. Imported files are limited to 32 MiB.
+
+![Exporting an encrypted snapshot](docs/screenshots/encrypted-snapshot.png)
+
+## Security and privacy
+
+- The desktop vault and snapshots use AES-256-GCM and PBKDF2-SHA-256 with 600,000 iterations and random salts and IVs. The app does not send passphrases to a server. Encryption protects stored files, not a compromised or unlocked device.
+- Enable **FileVault** on macOS or **BitLocker/device encryption** on Windows, protect your operating-system account, and keep encrypted backups. Data is accessible in memory while the app is unlocked; reports, email drafts, screenshots, system swap, and backups may contain plaintext.
+- The desktop renderer blocks HTTP, HTTPS, and WebSocket requests. External links open in the system browser; email drafts open in the configured mail app. Those programs may use the network and expose information you choose to share.
+- Snapshots authenticate their contents against modification, but do not identify their sender. A recipient who knows the passphrase can create another valid snapshot. Share passphrases separately and verify the sender using a trusted channel.
+- Older desktop versions stored data unencrypted. When a vault is first created, their data is copied into it **without deleting the old copy**. After verifying the vault and an encrypted backup, close the app and review the old `Local Storage/leveldb` directory under the app data folder (`~/Library/Application Support/team-capacity` on macOS or `%APPDATA%\team-capacity` on Windows). Removing that legacy directory does not guarantee secure erasure from disks, backups, or copies.
+- The legacy PWA still stores its data in browser storage without app-level encryption. Clearing site data, deleting the installation, or browser storage restrictions can delete or isolate it.
+
+## Migrate from the legacy PWA
+
+Open the installed PWA online and allow it to update, then disconnect. Select the desired local profile, export a snapshot, and import it into the desktop app. The PWA and desktop app have separate storage; multiple PWA profiles must be exported separately. The PWA dashboard remains hidden while the browser reports an online connection, but this check is not a security boundary.
 
 ## Dashboard
 
-- Available points and percentage appear in the banner. The customer estimate assumes 3–6 workload points per customer by default.
-- Settings customize accent and background colors, capacity points, customer-estimate range, ticket thresholds, the session-hours point threshold and goal, renewal warning period, and whether customer portfolios start expanded. Settings are saved for the current browser account.
-- By default, per-member quarterly workload is customer ticket points + temperature points + session-hours points. Ticket counts of 1–9 are 1 point, 10–19 are 2, 20–30 are 3, and above 30 are 4. Each customer adds its temperature score; members add 1 session-hours point when the quarter exceeds 50 hours. Each member has 10 capacity points by default.
-- Customers without imported or manually entered tickets start with zero ticket workload points. Session hours come from CSV or manual entry; the 0–100 bar marks the configurable goal, and customer ticket counts are shown by month.
-- Ticket CSV rows add one ticket each to the unique existing customer with a best `Account Name` match of at least 50%. Add a `Date`, `Created Date`, `Opened Date`, or `Month` column to populate the monthly ticket chart; manual entry accepts multiple counts for months in the selected quarter.
-- The offline U.S. map shows team members pinned in their state with their dashboard capacity avatar and available percentage. Close it or click outside to return.
-- New team members must provide a state and choose from Eastern, Central, Mountain, Pacific, Alaska, and Hawaii timezones, in that order.
-- Customer creation accepts an optional image upload (up to 2 MB) and renewal date. An upcoming renewal is highlighted from today through 89 days ahead; past dates are not flagged. Each assigned customer has a Salesforce sign-in action; set `VITE_SALESFORCE_SSO_URL` to your organization's HTTPS SSO landing URL for direct access.
-- Reports can cover the full team, one member, or several separate member reports. Download report HTML locally or open an email draft. Formatted emails include timezone capacity and flagged-customer notes.
-- Member timezones come from their selection, falling back to their state for older records.
-- Customer and member lists open from the summary totals and allow editing or deletion. Delete actions require typing `delete`.
-- Each member card has a named Customer Portfolio and Active Customer Engagements header with its alignment control. Customer lists start collapsed and can be expanded independently; report images include their customer details. Customer cards have protected delete and recycle-style move actions in the upper-right corner; the customer directory marks flagged names in red.
-- Report a Problem opens a new issue in the project's GitHub repository and requires internet access and any applicable GitHub sign-in or repository permissions.
+- View team capacity, customer workload, session hours, renewal warnings, and an offline U.S. map based on [U.S. Census geography from us-atlas](https://github.com/topojson/us-atlas).
+- Adjust colors, capacity points, ticket thresholds, session goals, renewal warnings, and portfolio defaults in **Settings**.
+- Add or edit members and customers, flag customers, manage alignments, and import ticket or session-hour CSV files.
+- Generate and download HTML reports locally or open an email draft. Cloud-drive saving and online sign-in are disabled.
 
-## Feature Demos
-
-**Theme and planning settings**
-
-![Changing dashboard theme and planning rules](public/demo-settings.gif)
-
-**Customer portfolios**
-
-![Expanding customer portfolios and flagging a customer](public/demo-portfolios.gif)
-
-**Monthly ticket entry**
-
-![Adding ticket counts for multiple months](public/demo-tickets.gif)
-
-**Report generation**
-
-![Generating a member report while offline](public/demo-offline-reports.gif)
-
-## CSV formats
-
-Ticket CSV requires `Account Name`; each matched row adds one ticket. `Date`, `Created Date`, or `Opened Date` values populate a month from the ticket date; a `Month` column accepts a full month name, month abbreviation, month number, or `YYYY-MM`. Optional `Quarter` defaults to the date's quarter when a full date is present, otherwise the selected quarter. Rows with an explicit quarter and date are included in the monthly chart only when both values refer to the same quarter.
+Ticket CSV requires `Account Name`; each matching row adds one ticket. Optional `Date`, `Created Date`, `Opened Date`, or `Month` columns populate the monthly chart; optional `Quarter` selects the period.
 
 ```csv
 Account Name,Date,Quarter
-Bank,2026-10-04,2026-Q4
-Bank,2026-11-18,2026-Q4
-Hospital,2026-12-03,2026-Q4
+Example Retail,2026-10-04,2026-Q4
+Example Retail,2026-11-18,2026-Q4
 ```
 
-Session-hour CSV requires `Member` and `Hours`. Rows for the same member and quarter are summed, then capped at 100. Optional `Quarter` defaults to the selected quarter.
+Session-hour CSV requires `Member` and `Hours`. Rows for a member and quarter are summed and capped at 100. Optional `Quarter` defaults to the selected quarter.
 
 ```csv
 Member,Hours,Quarter
-Amanda,36,2026-Q4
-Amanda,24,2026-Q4
+Alex Example,36,2026-Q4
+Alex Example,24,2026-Q4
 ```
 
-## Publish
+## Build and publish
 
-Deploy the contents of `dist/` to an HTTPS static host. Set `VITE_SALESFORCE_SSO_URL` at build time if needed. If Cloudflare Access was configured previously, remove its policy for this hostname to make installation public. Remove or restrict older deployments, which may still expose the previous dashboard and screenshots. This change does not alter existing cached copies or the repository and its history, including any publicly visible demo screenshots; review their visibility separately.
+Use Node.js 22.12 or newer. `npm run desktop:dist` builds DMG/ZIP files on macOS or a Windows installer on Windows into `release/`. The manual **Build desktop applications** GitHub Actions workflow builds macOS universal and Windows x64 artifacts. It does not publish them.
 
-This repository does not include payment processing, licensing, or a paywall. Selling access requires a separate storefront and access-control arrangement; an installable PWA alone does not restrict redistribution. The repository is not a signed native desktop installer.
+Unsigned workflow builds are for testing only. To prepare a trusted release:
 
-## Develop
+1. Obtain an Apple Developer ID Application certificate and notarization credentials, and a Windows code-signing certificate. Costs and provider requirements apply.
+2. Create the `release-signing` GitHub Actions environment and restrict its allowed branches and reviewers where supported. Add environment secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK`, and `WIN_CSC_KEY_PASSWORD` as described in [electron-builder's signing documentation](https://www.electron.build/docs/features/code-signing/). Never commit certificates or passwords.
+3. Run the workflow with **signed** enabled. It requires the secrets, forces signing, and verifies the macOS signature/notarization and Windows signatures before uploading artifacts. Verify the artifacts on both platforms before publishing.
+4. Host the verified downloads somewhere intended users can access. This repository is private, so its GitHub releases are not public. Set `VITE_DESKTOP_DOWNLOAD_URL` to the public HTTPS download page at build time, then deploy `dist/` to an HTTPS static host. Set `VITE_SALESFORCE_SSO_URL` if needed. These variables are public build-time values, not secrets.
+
+If Cloudflare Access was previously enabled, review its policy before making installation public. Restrict obsolete deployments and review repository screenshots and history separately; publishing this revision does not remove previously accessible copies.
+
+Dependabot is configured to propose weekly npm and GitHub Actions updates. The build workflow rejects high-severity audit findings. The build-only `tar` dependency is overridden to version 8 to address its previous high-severity advisories; recheck compatibility and remove the override when upstream dependencies support a fixed version. Moderate build-tool advisories may remain and should be reviewed.
+
+## Development
 
 ```sh
-npm install
-npm run dev
+npm ci
 npm run build
 npm run lint
+npm run desktop
 npx playwright install chromium
 npm run test:e2e
 ```
+
+The desktop integration test launches Electron and needs a graphical desktop session. The screenshots above use fictional data. See the [changelog](CHANGELOG.md) for previous changes.

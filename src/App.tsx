@@ -11,35 +11,12 @@ import type { Topology } from "topojson-specification";
 import statesJson from "us-atlas/states-10m.json?raw";
 import { defaultSettings, loadSettings, validSettings } from "./settings";
 import type { DashboardSettings } from "./settings";
+import SnapshotDialog from "./SnapshotDialog";
+import type { Customer, Member } from "./snapshot";
+import { storage } from "./storage";
 import "./App.css";
 
-type Member = {
-  id: string;
-  name: string;
-  role: string;
-  state?: string;
-  timezone?: string;
-  quarterlyHours: Record<string, number>;
-};
-
 type AlignmentType = "permanent" | "temporary";
-
-type Customer = {
-  id: string;
-  name: string;
-  image: string;
-  memberId: string;
-  temperature: number;
-  tickets: Record<string, number>;
-  renewalDate?: string;
-  ticketMonths?: Record<string, number>;
-  alignmentType?: AlignmentType;
-  coverageForMemberId?: string;
-  programs?: string[];
-  supportPrograms?: string[];
-  backupCoverageTimezone?: string;
-  flagged?: boolean;
-};
 
 type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
@@ -213,11 +190,11 @@ function coordinatesForMember(member: Member): [number, number] {
 }
 
 function readSaved<T>(key: string, fallback: T): T {
+  const saved = storage.getItem(key);
   try {
-    const saved = localStorage.getItem(key);
     return saved ? JSON.parse(saved) as T : fallback;
   } catch {
-    return fallback;
+    throw new Error(`Stored dashboard data is invalid: ${key}`);
   }
 }
 
@@ -394,13 +371,15 @@ function NumberSetting({ id, label, value, min, max, onChange }: NumberSettingPr
 }
 
 export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwnerId: string | null }) {
+  const viewKey = legacyDataOwnerId ? `capacity-view:${legacyDataOwnerId}` : "capacity-view";
+  const [initialView] = useState(() => readSaved<{ quarter: string; portfolioOverrides: Record<string, boolean> }>(viewKey, { quarter: currentQuarter, portfolioOverrides: {} }));
   const [members, setMembers] = useState<Member[]>(() => legacyDataOwnerId ? loadMembers(`capacity-members:${legacyDataOwnerId}`) : loadMembers());
   const [customers, setCustomers] = useState<Customer[]>(() => legacyDataOwnerId ? loadCustomers(`capacity-customers:${legacyDataOwnerId}`) : loadCustomers());
   const [settings, setSettings] = useState<DashboardSettings>(() => loadSettings(legacyDataOwnerId ? `capacity-settings:${legacyDataOwnerId}` : "capacity-settings"));
   const [settingsDraft, setSettingsDraft] = useState<DashboardSettings>(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
-  const [quarter, setQuarter] = useState(currentQuarter);
+  const [quarter, setQuarter] = useState(initialView.quarter);
   const [newMember, setNewMember] = useState("");
   const [newMemberState, setNewMemberState] = useState("");
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
@@ -426,7 +405,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   const [reportScope, setReportScope] = useState<ReportScope>("team");
   const [reportMemberIds, setReportMemberIds] = useState<string[]>([]);
   const [mapOpen, setMapOpen] = useState(false);
-  const [portfolioOverrides, setPortfolioOverrides] = useState<Record<string, boolean>>({});
+  const [portfolioOverrides, setPortfolioOverrides] = useState<Record<string, boolean>>(initialView.portfolioOverrides);
+  const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [actionFeedback, setActionFeedback] = useState("");
   const [importNotice, setImportNotice] = useState("");
   const [pendingAlignment, setPendingAlignment] = useState<{ customerId: string; memberId: string } | null>(null);
@@ -444,12 +424,16 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   }, [settingsOpen]);
 
   useEffect(() => {
-    localStorage.setItem(legacyDataOwnerId ? `capacity-members:${legacyDataOwnerId}` : "capacity-members", JSON.stringify(members));
+    storage.setItem(legacyDataOwnerId ? `capacity-members:${legacyDataOwnerId}` : "capacity-members", JSON.stringify(members));
   }, [members, legacyDataOwnerId]);
 
   useEffect(() => {
-    localStorage.setItem(legacyDataOwnerId ? `capacity-customers:${legacyDataOwnerId}` : "capacity-customers", JSON.stringify(customers));
+    storage.setItem(legacyDataOwnerId ? `capacity-customers:${legacyDataOwnerId}` : "capacity-customers", JSON.stringify(customers));
   }, [customers, legacyDataOwnerId]);
+
+  useEffect(() => {
+    if (!isGeneratingReport) storage.setItem(viewKey, JSON.stringify({ quarter, portfolioOverrides }));
+  }, [quarter, portfolioOverrides, isGeneratingReport, viewKey]);
 
   useEffect(() => {
     if (!mapOpen || !mapContainerRef.current) return;
@@ -948,6 +932,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
           <span className="eyebrow">OPERATIONS / CAPACITY</span>
           <div className="header-title-row"><h1>Alignment Hub</h1><div className="header-actions">
             <button ref={settingsButtonRef} type="button" className="header-settings" aria-label="Settings" title="Settings" onClick={() => { setSettingsDraft(settings); setSettingsOpen(true); }}><Settings size={19} aria-hidden="true" /></button>
+            <button type="button" className="header-snapshot" onClick={() => setSnapshotOpen(true)}>Share snapshot</button>
             <a className="header-problem" href="https://github.com/amandabasara/Team-Capacity-Planner/issues/new" target="_blank" rel="noopener noreferrer" title="Opens in a browser; requires an internet connection">Report a Problem <ExternalLink size={13} aria-hidden="true" /></a>
           </div></div>
           <p>Capacity planning tool for team members designated to specific customers for a proactive and reactive customer support experience.</p>
@@ -973,6 +958,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
           <p>Choose the period shown across the planner.</p>
           <div className="select-shell">
             <select id="planning-quarter" value={quarter} onChange={(event) => { setQuarter(event.target.value); showFeedback(`Dashboard updated to ${event.target.value}.`); }}>
+              {!quarters.includes(quarter) && <option value={quarter}>{quarter}</option>}
               {quarters.map((item) => <option key={item}>{item}</option>)}
             </select>
           </div>
@@ -1228,6 +1214,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
         ))}
       </section>
 
+      {snapshotOpen && <SnapshotDialog snapshot={{ version: 1, members, customers, settings, view: { quarter, portfolioOverrides } }} ownerId={legacyDataOwnerId} onClose={() => setSnapshotOpen(false)} />}
       {settingsOpen && (
         <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
           <form className="action-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onSubmit={(event) => {
@@ -1235,13 +1222,13 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
             if (!validSettings(settingsDraft)) return;
             const userId = legacyDataOwnerId;
             try {
-              localStorage.setItem(userId ? `capacity-settings:${userId}` : "capacity-settings", JSON.stringify(settingsDraft));
+              storage.setItem(userId ? `capacity-settings:${userId}` : "capacity-settings", JSON.stringify(settingsDraft));
               if (settingsDraft.expandPortfolios !== settings.expandPortfolios) setPortfolioOverrides({});
               setSettings(settingsDraft);
               setSettingsOpen(false);
               showFeedback("Dashboard settings saved.");
             } catch {
-              showFeedback("Could not save dashboard settings in this browser.");
+              showFeedback("Could not save dashboard settings on this device.");
             }
           }}>
             <span className="eyebrow">PREFERENCES</span>
@@ -1555,7 +1542,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
         </div>
       )}
       {actionFeedback && <div className="action-feedback" role="status" aria-live="polite"><img src="/green-check.svg" alt="" />{actionFeedback}</div>}
-      <footer className="app-footer"><span>ALIGNMENT HUB</span><span>Changes are saved in this browser.</span></footer>
+      <footer className="app-footer"><span>ALIGNMENT HUB</span><span>Changes are saved on this device.</span></footer>
     </main>
   );
 }

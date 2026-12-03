@@ -45,11 +45,13 @@ export function validSettings(settings: DashboardSettings): boolean {
 }
 
 export function loadSettings(key: string): DashboardSettings {
+  const stored = storage.getItem(key);
   try {
-    const stored = localStorage.getItem(key);
     const settings = { ...defaultSettings, ...(stored ? JSON.parse(stored) : {}) };
-    return validSettings(settings) ? settings : { ...defaultSettings };
+    if (!validSettings(settings)) throw new Error("Invalid settings.");
+    return settings;
   } catch {
-    return { ...defaultSettings };
+    throw new Error("Stored dashboard settings are invalid.");
   }
 }
+import { storage } from "./storage";
