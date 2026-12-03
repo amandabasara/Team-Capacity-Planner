@@ -362,6 +362,44 @@ test("responsibilities reserve capacity and projects are tracked per quarter", a
   await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
 });
 
+test("session hours reserve an additional point at 80 hours", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Session Member", role: "Designated Support Engineer", quarterlyHours: {} }]));
+  });
+  await prepareInstalledApp(page, context);
+  const member = page.locator(".member-card").filter({ hasText: "Session Member" });
+  const setHours = async (hours: string, workload: string) => {
+    await member.getByRole("button", { name: "Edit session hours for Session Member" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit session hours" });
+    await dialog.getByLabel("Quarterly session hours").fill(hours);
+    await dialog.getByRole("button", { name: "Save hours" }).click();
+    await expect(member.getByRole("status").first()).toHaveText(`${workload} / 25 pts`);
+  };
+  await setHours("50", "0.25");
+  await setHours("50.01", "1.25");
+  await setHours("79.99", "1.25");
+  await setHours("80", "2.25");
+  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "22.75");
+  await setHours("100", "2.25");
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#settings-session-point").fill("90");
+  await page.locator("#settings-session-goal").fill("95");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await setHours("80", "1.25");
+  await setHours("90", "1.25");
+  await setHours("90.01", "2.25");
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.reload();
+  await unlockBrowserVault(page);
+  await expect(member.getByRole("status").first()).toHaveText("2.25 / 25 pts");
+  await page.getByRole("button", { name: "Generate email report" }).click();
+  await page.getByRole("button", { name: "Generate report", exact: true }).click();
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("2.25/25 workload points");
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("22.75 of 25 team points available");
+});
+
 test("ticket thresholds use whole-point tiers and on-call applies to existing members", async ({ page, context }) => {
   await page.goto("/");
   await page.evaluate(() => {
@@ -398,7 +436,7 @@ test("ticket thresholds use whole-point tiers and on-call applies to existing me
   await expect(page.getByLabel("5 points starting at tickets", { exact: true })).toHaveValue("38");
 });
 
-test("customer Slack links can be added, edited, removed, and restored", async ({ page, context }) => {
+test("customer Slack and Salesforce links can be added, edited, removed, and restored", async ({ page, context }) => {
   await page.goto("/");
   await page.evaluate(() => {
     localStorage.setItem("capacity-members", JSON.stringify([{ id: "m1", name: "Link Member", role: "Designated Support Engineer", quarterlyHours: {} }]));
@@ -411,14 +449,37 @@ test("customer Slack links can be added, edited, removed, and restored", async (
   await dialog.getByRole("button", { name: "Add customer", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("valid HTTPS URL");
   await dialog.getByLabel("Slack channel URL (optional)").fill("https://example.slack.com/archives/C123");
+  await dialog.getByLabel("Salesforce URL (optional)").fill("http://example.salesforce.com/account/123");
+  await dialog.getByRole("button", { name: "Add customer", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("valid HTTPS URL");
+  await dialog.getByLabel("Salesforce URL (optional)").fill("https://example.salesforce.com/account/123");
   await dialog.getByRole("button", { name: "Add customer", exact: true }).click();
   await page.getByLabel("Align a Customer").selectOption({ label: "Link Customer" });
   await page.getByRole("button", { name: "Confirm alignment", exact: true }).click();
   await page.getByRole("button", { name: "Show customers for Link Member" }).click();
   const link = page.getByRole("link", { name: "Open Slack channel for Link Customer" });
+  const salesforce = page.getByRole("link", { name: "Open Salesforce for Link Customer" });
   await expect(link).toHaveAttribute("href", "https://example.slack.com/archives/C123");
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(salesforce).toHaveAttribute("href", "https://example.salesforce.com/account/123");
+  await expect(salesforce).toHaveAttribute("target", "_blank");
+  await expect(salesforce).toHaveAttribute("rel", "noopener noreferrer");
+  for (const width of [1280, 421, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const slack = await link.boundingBox();
+    const salesforceBox = await salesforce.boundingBox();
+    const notes = await page.getByRole("button", { name: "Notes for Link Customer" }).boundingBox();
+    expect(slack).not.toBeNull();
+    expect(salesforceBox).not.toBeNull();
+    expect(notes).not.toBeNull();
+    if (!slack || !salesforceBox || !notes) throw new Error("Customer shortcuts are not visible.");
+    expect(Math.abs(slack.y - salesforceBox.y)).toBeLessThan(1);
+    expect(Math.abs(salesforceBox.y - notes.y)).toBeLessThan(1);
+    expect(salesforceBox.x).toBeGreaterThanOrEqual(slack.x + slack.width);
+    expect(notes.x).toBeGreaterThanOrEqual(salesforceBox.x + salesforceBox.width);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   const editCustomer = async () => {
     await page.getByRole("button", { name: /CUSTOMERS/ }).click();
@@ -427,17 +488,24 @@ test("customer Slack links can be added, edited, removed, and restored", async (
   };
   dialog = await editCustomer();
   await expect(dialog.getByLabel("Slack channel URL (optional)")).toHaveValue("https://example.slack.com/archives/C123");
+  await expect(dialog.getByLabel("Salesforce URL (optional)")).toHaveValue("https://example.salesforce.com/account/123");
   await dialog.getByLabel("Slack channel URL (optional)").fill("https://user:pass@example.slack.com/archives/C456");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog.getByRole("alert")).toContainText("without embedded credentials");
   await dialog.getByLabel("Slack channel URL (optional)").fill("https://app.slack.com/client/T123/C456");
+  await dialog.getByLabel("Salesforce URL (optional)").fill("https://user:pass@example.salesforce.com/account/456");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("without embedded credentials");
+  await dialog.getByLabel("Salesforce URL (optional)").fill("https://example.salesforce.com/account/456");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Close", exact: true }).click();
   await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
+  await expect(salesforce).toHaveAttribute("href", "https://example.salesforce.com/account/456");
   await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
   await page.reload();
   await unlockBrowserVault(page);
   await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
+  await expect(salesforce).toHaveAttribute("href", "https://example.salesforce.com/account/456");
 
   await page.getByRole("button", { name: "Share snapshot" }).click();
   await page.getByRole("radio", { name: /Customer data only/ }).check();
@@ -450,12 +518,15 @@ test("customer Slack links can be added, edited, removed, and restored", async (
   const data = await decryptSnapshot(snapshot.toString(), "snapshot passphrase");
   if (data.version !== 2 || data.kind !== "customers") throw new Error("Expected customer data.");
   expect(data.customers[0].slackUrl).toBe("https://app.slack.com/client/T123/C456");
+  expect(data.customers[0].salesforceUrl).toBe("https://example.salesforce.com/account/456");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   dialog = await editCustomer();
   await dialog.getByLabel("Slack channel URL (optional)").clear();
+  await dialog.getByLabel("Salesforce URL (optional)").clear();
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("dialog", { name: /Customers/ }).getByRole("button", { name: "Close", exact: true }).click();
   await expect(link).toHaveCount(0);
+  await expect(salesforce).toHaveCount(0);
   await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
   await page.getByRole("button", { name: "Share snapshot" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
@@ -465,7 +536,8 @@ test("customer Slack links can be added, edited, removed, and restored", async (
   await page.getByRole("button", { name: "Replace current data" }).click();
   await unlockBrowserVault(page);
   await expect(link).toHaveAttribute("href", "https://app.slack.com/client/T123/C456");
-  const unsafe = await encryptSnapshot({ ...data, customers: [{ ...data.customers[0], slackUrl: "javascript:alert(1)" }] }, "snapshot passphrase");
+  await expect(salesforce).toHaveAttribute("href", "https://example.salesforce.com/account/456");
+  const unsafe = await encryptSnapshot({ ...data, customers: [{ ...data.customers[0], slackUrl: "javascript:alert(1)", salesforceUrl: "javascript:alert(1)" }] }, "snapshot passphrase");
   await page.getByRole("button", { name: "Share snapshot" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByLabel("Snapshot file").setInputFiles({ name: "unsafe.ahsnapshot", mimeType: "application/json", buffer: Buffer.from(unsafe) });
@@ -474,7 +546,9 @@ test("customer Slack links can be added, edited, removed, and restored", async (
   await page.getByRole("button", { name: "Replace current data" }).click();
   await unlockBrowserVault(page);
   await expect(link).toHaveCount(0);
+  await expect(salesforce).toHaveCount(0);
   await expect(page.getByText("Invalid Slack channel URL. Edit this customer to fix it.")).toBeVisible();
+  await expect(page.getByText("Invalid Salesforce URL. Edit this customer to fix it.")).toBeVisible();
 });
 
 test("quarterly session hours and ticket counts can be edited and reset on dashboard cards", async ({ page, context }) => {
@@ -532,6 +606,26 @@ test("quarterly session hours and ticket counts can be edited and reset on dashb
   await expect(dialog.getByRole("alert")).toContainText("monthly counts cannot exceed");
   await dialog.getByLabel("Quarter total").fill("20");
   await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("8");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("24");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).clear();
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("16");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("8");
+  await dialog.locator(`#edit-ticket-${monthKeys[1]}`).fill("1");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("23");
+  await dialog.locator(`#edit-ticket-${monthKeys[1]}`).fill("2");
+  await dialog.locator(`#edit-ticket-${monthKeys[2]}`).fill("3");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("27");
+  await dialog.locator(`#edit-ticket-${monthKeys[2]}`).fill("0");
+  await dialog.getByLabel("Quarter total").fill("20");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("9");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("21");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("8");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("20");
+  await dialog.getByLabel("Quarter total").fill("10");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("9");
+  await expect(dialog.getByLabel("Quarter total")).toHaveValue("11");
+  await dialog.locator(`#edit-ticket-${monthKeys[0]}`).fill("8");
+  await dialog.getByLabel("Quarter total").fill("20");
   await dialog.getByRole("button", { name: "Save tickets" }).click();
   await expect(customer).toContainText("Total: 20");
   await expect(customer.locator(".ticket-points")).toHaveText("3 workload pts");
@@ -776,7 +870,7 @@ for (const kind of ["customers", "members"] as const) {
       { id: "m2", name: "Other Member", role: "Designated Support Engineer", state: "Florida", timezone: "America/New_York", quarterlyHours: {} },
     ];
     const customers = [
-      { id: "c1", name: "Original Customer", image: "", memberId: "m1", temperature: 2, temperatureScale: 5 as const, tickets: {} },
+      { id: "c1", name: "Original Customer", image: "", memberId: "m1", temperature: 2, temperatureScale: 5 as const, tickets: {}, salesforceUrl: "https://example.salesforce.com/account/123" },
       { id: "c2", name: "Other Customer", image: "", memberId: "m2", temperature: 2, temperatureScale: 5 as const, tickets: {}, alignmentType: "temporary" as const, coverageForMemberId: "m1" },
     ];
     await page.goto("/");
@@ -803,6 +897,9 @@ for (const kind of ["customers", "members"] as const) {
     const decoded = await decryptSnapshot(contents, "snapshot passphrase");
     expect(decoded.version).toBe(2);
     expect(Object.keys(decoded).sort()).toEqual(["kind", kind, "version"].sort());
+    if (decoded.version === 2 && decoded.kind === "customers") {
+      expect(decoded.customers[0].salesforceUrl).toBe("https://example.salesforce.com/account/123");
+    }
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
     const incoming = kind === "members"
@@ -848,6 +945,7 @@ for (const kind of ["customers", "members"] as const) {
     const merged = await exportFull();
     expect(merged.settings.capacityPoints).toBe(25);
     expect(merged.view.quarter).toBe(originalQuarter);
+    expect(merged.customers.find((item) => item.id === "c1")?.salesforceUrl).toBe("https://example.salesforce.com/account/123");
     if (kind === "members") {
       expect(merged.members.map((item) => item.name)).toEqual(["Updated Member", "Other Member", "New Member"]);
       expect(merged.customers.find((item) => item.id === "c2")?.memberId).toBe("m2");

@@ -44,8 +44,8 @@ For a partial import, **Replace** replaces the selected record type; **Merge** u
 - View team capacity, customer workload, session hours, renewal warnings, and an offline U.S. map based on [U.S. Census geography from us-atlas](https://github.com/topojson/us-atlas).
 - Adjust colors, capacity points, ticket thresholds, session goals, renewal warnings, and portfolio defaults in **Settings**.
 - Add or edit members and customers, flag customers, manage alignments, and import ticket or session-hour CSV files.
-- Add an optional HTTPS Slack channel URL when creating or editing a customer. Use the Slack shortcut on the customer's dashboard card to open it in your browser; accessing the channel requires internet and appropriate Slack access. The URL is included in full and customer-only snapshots.
-- Use **Edit** beside a team member's session hours or a customer's ticket chart to correct the selected quarter's values or reset them to zero. Ticket edits include the quarter total and monthly counts; the monthly counts cannot exceed the total, which may include tickets without a month. Confirm a reset before it takes effect; other quarters are unchanged. Manual entries and imports are combined, so edits and resets affect both.
+- Add optional HTTPS Slack channel and Salesforce URLs when creating or editing a customer. Their shortcuts appear side by side with **Notes** on the customer's dashboard card. You can edit or remove the URLs later. Opening them requires internet and the appropriate account permissions. These URLs are included in full and customer-only snapshots.
+- Use **Edit** beside a team member's session hours or a customer's ticket chart to correct the selected quarter's values or reset them to zero. Changing a monthly ticket count automatically updates the quarter total while preserving tickets without a month. The monthly counts cannot exceed the total. Confirm a reset before it takes effect; other quarters are unchanged. Manual entries and imports are combined, so edits and resets affect both.
 - Add dated customer notes using **Notes** on a customer card or in the customer directory, including for unassigned customers. View, edit, delete, or copy individual notes, copy all notes for a customer, and export one customer's notes or all customer notes as text. Save a draft before copying or exporting it.
 - Generate and download HTML reports locally or open an email draft. Cloud-drive saving and online sign-in are disabled.
 
@@ -59,7 +59,7 @@ For the selected quarter, the app adds up each member's workload:
 
 1. **Customer tickets:** For each assigned customer, the default is 0 points for 0 tickets, 1 for 1–9, 2 for 10–19, 3 for 20–29, 4 for 30–39, and 5 for 40 or more.
 2. **Customer temperature:** Add each assigned customer's temperature (1–5 points).
-3. **Session hours:** Add 1 point if the member has more than 50 hours that quarter; otherwise add 0.
+3. **Session hours:** Add 1 point if the member has more than 50 hours that quarter (or exceeds the threshold set in **Settings**). Add another point at 80 hours or more, regardless of the first threshold or session goal. This applies to existing dashboards too; older app versions calculate session workload differently.
 4. **On-call and additional responsibilities:** Add 1% of total capacity for on-call, plus 1% for each selected responsibility.
 
 Available capacity is total capacity minus workload, shown as a percentage rounded to the nearest whole number. It cannot fall below 0%. The default total is 25 points per member for new dashboards; existing saved capacity settings stay unchanged. Ticket thresholds, the session-hour threshold, and total capacity can be changed in **Settings**.

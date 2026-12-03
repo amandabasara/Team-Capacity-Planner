@@ -84,7 +84,7 @@
 .upload-button input { display: none; }
 .toolbar-action { min-height: 38px; padding: 0 12px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer; }
 .toolbar-action:disabled { opacity: .5; cursor: not-allowed; }
-.customer-notes-button { display: block; margin-top: 6px; padding: 4px 8px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 10px; font-weight: 650; cursor: pointer; }
+.customer-notes-button { display: inline-flex; align-items: center; min-height: 26px; padding: 4px 8px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font: inherit; font-size: 10px; font-weight: 650; cursor: pointer; }
 .report-action { border-color: #3d705e; background: #e8f4ee; color: #285543; }
 .secondary-upload { border-color: #d7d0df; background: #fff; color: var(--purple-dark); }
 .import-notice { margin: 10px 0 0; color: var(--purple-dark); font-size: 11px; }
@@ -171,7 +171,8 @@
 .customer-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .renewal-notice { display: inline-block; max-width: 100%; padding: 3px 5px; border: 1px solid #e6c45b; border-radius: 3px; background: #fff4c2; color: #694d00; font-size: 9px; line-height: 1.3; overflow-wrap: anywhere; }
 .customer-subtitle { display: block; margin-top: 3px; }
-.customer-slack { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; padding: 3px 6px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font-size: 10px; font-weight: 650; text-decoration: none; }
+.customer-shortcuts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.customer-slack { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 3px 6px; border: 1px solid #d5cedf; border-radius: 3px; background: #fff; color: var(--purple-dark); font-size: 10px; font-weight: 650; text-decoration: none; }
 .customer-slack:hover { text-decoration: underline; }
 .program-summary { display: block; margin-top: 3px; color: var(--purple-dark); font-size: 9px; line-height: 1.4; }
 .temperature-control { display: flex; align-items: center; gap: 12px; margin-top: 10px; }

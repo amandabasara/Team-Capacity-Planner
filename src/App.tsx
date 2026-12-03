@@ -68,6 +68,18 @@ function quarterMonths(quarter: string) {
     return { key: `${year}-${String(month + 1).padStart(2, "0")}`, label: shortMonthNames[month] };
   });
 }
+function ticketDraftCount(value: string): number | null {
+  const count = value.trim() ? Number(value) : 0;
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
+function ticketDraftMonthTotal(months: Record<string, string>, quarter: string): number | null {
+  const counts = quarterMonths(quarter).map(({ key }) => ticketDraftCount(months[key] ?? ""));
+  if (counts.length !== 3 || counts.some((count) => count === null)) return null;
+  const total = counts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 function quarterForMonth(monthKey: string) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
   return match ? `${match[1]}-Q${Math.ceil(Number(match[2]) / 3)}` : undefined;
@@ -237,7 +249,7 @@ function matchCustomer(accountName: string, customers: Customer[]) {
   return ranked[0].customer;
 }
 
-function validSlackUrl(value: string): string | null {
+function validExternalUrl(value: string): string | null {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
@@ -313,7 +325,8 @@ function memberWorkloadPoints(member: Member, customers: Customer[], quarter: st
   const assignedCustomers = customers.filter((customer) => customer.memberId === member.id);
   const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0, settings), 0);
   const temperaturePoints = assignedCustomers.reduce((sum, customer) => sum + customer.temperature, 0);
-  const sessionHoursPoints = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > settings.sessionPointAfter ? 1 : 0;
+  const sessionHours = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100);
+  const sessionHoursPoints = (sessionHours > settings.sessionPointAfter ? 1 : 0) + (sessionHours >= 80 ? 1 : 0);
   const responsibilityPoints = settings.capacityPoints * memberResponsibilities(member, quarter).length / 100;
   return Math.round((ticketWorkloadPoints + temperaturePoints + sessionHoursPoints + responsibilityPoints) * 100) / 100;
 }
@@ -423,6 +436,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [newCustomerRenewalDate, setNewCustomerRenewalDate] = useState("");
   const [newCustomerSlackUrl, setNewCustomerSlackUrl] = useState("");
   const [customerUrlError, setCustomerUrlError] = useState("");
+  const [newCustomerSalesforceUrl, setNewCustomerSalesforceUrl] = useState("");
+  const [salesforceUrlError, setSalesforceUrlError] = useState("");
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [movingCustomerId, setMovingCustomerId] = useState("");
   const [moveToMemberId, setMoveToMemberId] = useState("");
@@ -439,6 +454,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [editHoursCount, setEditHoursCount] = useState("");
   const [editTicketTotal, setEditTicketTotal] = useState("");
   const [editTicketMonths, setEditTicketMonths] = useState<Record<string, string>>({});
+  const [editTicketUndated, setEditTicketUndated] = useState<number | null>(null);
   const [confirmDataReset, setConfirmDataReset] = useState(false);
   const [editDataError, setEditDataError] = useState("");
   const [emailReport, setEmailReport] = useState<ReportSnapshot | null>(null);
@@ -758,12 +774,46 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   }
 
   function openEditTickets(customer: Customer) {
+    const total = String(customer.tickets[quarter] ?? 0);
+    const months = Object.fromEntries(quarterMonths(quarter).map(({ key }) => [key, String(customer.ticketMonths?.[key] ?? 0)]));
+    const totalCount = ticketDraftCount(total);
+    const monthTotal = ticketDraftMonthTotal(months, quarter);
     setEditDataId(customer.id);
-    setEditTicketTotal(String(customer.tickets[quarter] ?? 0));
-    setEditTicketMonths(Object.fromEntries(quarterMonths(quarter).map(({ key }) => [key, String(customer.ticketMonths?.[key] ?? 0)])));
+    setEditTicketTotal(total);
+    setEditTicketMonths(months);
+    setEditTicketUndated(totalCount !== null && monthTotal !== null ? totalCount - monthTotal : null);
     setConfirmDataReset(false);
     setEditDataError("");
     setActiveDialog("edit-tickets");
+  }
+
+  function changeTicketTotal(value: string) {
+    const total = ticketDraftCount(value);
+    const monthTotal = ticketDraftMonthTotal(editTicketMonths, quarter);
+    setEditTicketTotal(value);
+    setEditTicketUndated(total !== null && monthTotal !== null ? total - monthTotal : null);
+    setConfirmDataReset(false);
+    setEditDataError("");
+  }
+
+  function changeTicketMonth(key: string, value: string) {
+    const months = { ...editTicketMonths, [key]: value };
+    const monthTotal = ticketDraftMonthTotal(months, quarter);
+    setEditTicketMonths(months);
+    setConfirmDataReset(false);
+    if (monthTotal === null) {
+      setEditDataError("Enter non-negative whole numbers for each month.");
+    } else if (editTicketUndated === null) {
+      setEditDataError("Enter a valid quarter total to update it automatically.");
+    } else {
+      const total = monthTotal + editTicketUndated;
+      if (!Number.isSafeInteger(total) || total < 0) {
+        setEditDataError("The calculated quarter total must be a non-negative whole number.");
+      } else {
+        setEditTicketTotal(String(total));
+        setEditDataError("");
+      }
+    }
   }
 
   function saveTickets(reset = false) {
@@ -809,6 +859,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setNewCustomerRenewalDate("");
     setNewCustomerSlackUrl("");
     setCustomerUrlError("");
+    setNewCustomerSalesforceUrl("");
+    setSalesforceUrlError("");
     setActiveDialog("add-customer");
   }
 
@@ -831,6 +883,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setNewCustomerRenewalDate(customer.renewalDate ?? "");
     setNewCustomerSlackUrl(customer.slackUrl ?? "");
     setCustomerUrlError("");
+    setNewCustomerSalesforceUrl(customer.salesforceUrl ?? "");
+    setSalesforceUrlError("");
     setListDialog(null);
     setActiveDialog("add-customer");
   }
@@ -1255,7 +1309,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!(portfolioOverrides[member.id] ?? settings.expandPortfolios)}>
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
-              const slackUrl = customer.slackUrl ? validSlackUrl(customer.slackUrl) : null;
+              const slackUrl = customer.slackUrl ? validExternalUrl(customer.slackUrl) : null;
+              const salesforceUrl = customer.salesforceUrl ? validExternalUrl(customer.salesforceUrl) : null;
               const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
               const ticketAxisMaximum = Math.max(2, ...monthlyTickets.map((month) => month.count));
               const ticketAxisMiddle = Math.ceil(ticketAxisMaximum / 2);
@@ -1286,14 +1341,19 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                           ? `Temporary coverage for ${members.find((item) => item.id === customer.coverageForMemberId)?.name ?? "team member"}`
                           : "Active Engagement"}
                       </span>
-                      {slackUrl ? <a className="customer-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={14} aria-hidden="true" /> Slack</a> : customer.slackUrl ? <span className="settings-error">Invalid Slack channel URL. Edit this customer to fix it.</span> : null}
-                          {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
-                          {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
-                          <button type="button" className="customer-notes-button" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}>Notes ({customer.notes?.length ?? 0})</button>
+                      {!!customer.programs?.length && <span className="program-summary">{customer.programs.join(" · ")}</span>}
+                      {!!customer.supportPrograms?.length && <span className="program-summary">{customer.supportPrograms.join(" · ")}</span>}
+                      {customer.slackUrl && !slackUrl && <span className="settings-error">Invalid Slack channel URL. Edit this customer to fix it.</span>}
+                      {customer.salesforceUrl && !salesforceUrl && <span className="settings-error">Invalid Salesforce URL. Edit this customer to fix it.</span>}
                     </div>
                         <div className="customer-actions">
                           <button type="button" className="icon-button" aria-label={`Move ${customer.name}`} title="Move to another team member" onClick={() => openMoveCustomer(customer)}><img src="/move.svg" alt="" /></button>
                           <button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button>
+                    </div>
+                    <div className="customer-shortcuts">
+                      {slackUrl && <a className="customer-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={14} aria-hidden="true" /> Slack</a>}
+                      {salesforceUrl && <a className="customer-slack" href={salesforceUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Salesforce for ${customer.name}`} title="Opens Salesforce in your browser"><ExternalLink size={14} aria-hidden="true" /> Salesforce</a>}
+                      <button type="button" className="customer-notes-button" aria-label={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id)}>Notes ({customer.notes?.length ?? 0})</button>
                     </div>
                   </div>
                       <div className="temperature-control">
@@ -1399,6 +1459,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                 <NumberSetting id="settings-ticket-five" label="5 points starting at tickets" value={settingsDraft.ticketFiveStarts} min={5} max={10001} onChange={(value) => setSettingsDraft((current) => ({ ...current, ticketFiveStarts: value }))} />
               </div>
               <p className="field-hint">Ticket thresholds must increase; zero tickets are 0 points, and the first tier is 1 point.</p>
+              <p className="field-hint">Session hours add another point at 80 or more, regardless of the session goal or the first point threshold.</p>
             </fieldset>
             <label className="settings-checkbox"><input type="checkbox" checked={settingsDraft.expandPortfolios} onChange={(event) => setSettingsDraft((current) => ({ ...current, expandPortfolios: event.target.checked }))} /> Expand customer portfolios by default</label>
             {!validSettings(settingsDraft) && <p className="settings-error" role="alert">Enter values within the allowed ranges, use increasing ticket thresholds, and keep the estimate minimum at or below its maximum.</p>}
@@ -1446,12 +1507,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
           <form className="action-modal" role="dialog" aria-modal="true" aria-labelledby="edit-tickets-title" onSubmit={(event) => { event.preventDefault(); saveTickets(); }}>
             <span className="eyebrow">QUARTERLY DATA</span>
             <h2 id="edit-tickets-title">Edit ticket counts</h2>
-            <p className="modal-description">{customers.find((customer) => customer.id === editDataId)?.name} · {quarter}. Counts include both manual entries and CSV imports. The quarter total can include tickets without a month.</p>
+            <p className="modal-description">{customers.find((customer) => customer.id === editDataId)?.name} · {quarter}. Counts include manual entries and CSV imports. Monthly changes update the quarter total while preserving tickets without a month.</p>
             <label className="field-label" htmlFor="edit-ticket-total">Quarter total</label>
-            <input id="edit-ticket-total" type="number" min="0" step="1" required value={editTicketTotal} onChange={(event) => { setEditTicketTotal(event.target.value); setConfirmDataReset(false); setEditDataError(""); }} />
+            <input id="edit-ticket-total" type="number" min="0" step="1" required value={editTicketTotal} onChange={(event) => changeTicketTotal(event.target.value)} />
             {quarterMonths(quarter).map(({ key, label }) => <div key={key}>
               <label className="field-label" htmlFor={`edit-ticket-${key}`}>{label} tickets</label>
-              <input id={`edit-ticket-${key}`} className="data-number-input" type="number" min="0" step="1" required value={editTicketMonths[key] ?? ""} onChange={(event) => { const value = event.currentTarget.value; setEditTicketMonths((current) => ({ ...current, [key]: value })); setConfirmDataReset(false); setEditDataError(""); }} />
+              <input id={`edit-ticket-${key}`} className="data-number-input" type="number" min="0" step="1" required value={editTicketMonths[key] ?? ""} onChange={(event) => changeTicketMonth(key, event.target.value)} />
             </div>)}
             {editDataError && <p className="settings-error" role="alert">{editDataError}</p>}
             {confirmDataReset && <p className="settings-error" role="alert">Reset all ticket counts for this customer in {quarter}, including imported tickets?</p>}
@@ -1559,16 +1620,19 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             event.preventDefault();
             if (!newCustomer.trim()) return;
             const slackUrl = newCustomerSlackUrl.trim();
-            if (slackUrl && !validSlackUrl(slackUrl)) {
-              setCustomerUrlError("Enter a valid HTTPS URL without embedded credentials.");
-              return;
-            }
+            const salesforceUrl = newCustomerSalesforceUrl.trim();
+            const urlError = "Enter a valid HTTPS URL without embedded credentials.";
+            const invalidSlack = !!slackUrl && !validExternalUrl(slackUrl);
+            const invalidSalesforce = !!salesforceUrl && !validExternalUrl(salesforceUrl);
+            setCustomerUrlError(invalidSlack ? urlError : "");
+            setSalesforceUrlError(invalidSalesforce ? urlError : "");
+            if (invalidSlack || invalidSalesforce) return;
             if (editingCustomerId) {
-              setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined } : customer));
+              setCustomers((all) => all.map((customer) => customer.id === editingCustomerId ? { ...customer, name: newCustomer.trim(), image: newCustomerImage, programs: newCustomerPrograms, renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined, salesforceUrl: salesforceUrl || undefined } : customer));
             } else setCustomers((all) => [...all, {
               id: `c${Date.now()}`, name: newCustomer.trim(), image: newCustomerImage,
               memberId: "", temperature: 3, temperatureScale: 5, tickets: {}, programs: newCustomerPrograms,
-              renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined,
+              renewalDate: newCustomerRenewalDate || undefined, slackUrl: slackUrl || undefined, salesforceUrl: salesforceUrl || undefined,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
@@ -1596,6 +1660,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <label className="field-label" htmlFor="new-customer-slack">Slack channel URL (optional)</label>
             <input id="new-customer-slack" type="text" inputMode="url" placeholder="https://…" value={newCustomerSlackUrl} aria-invalid={!!customerUrlError} aria-describedby={customerUrlError ? "customer-slack-error" : undefined} onChange={(event) => { setNewCustomerSlackUrl(event.target.value); setCustomerUrlError(""); }} />
             {customerUrlError && <p id="customer-slack-error" className="settings-error" role="alert">{customerUrlError}</p>}
+            <label className="field-label" htmlFor="new-customer-salesforce">Salesforce URL (optional)</label>
+            <input id="new-customer-salesforce" type="text" inputMode="url" placeholder="https://…" value={newCustomerSalesforceUrl} aria-invalid={!!salesforceUrlError} aria-describedby={salesforceUrlError ? "customer-salesforce-error" : undefined} onChange={(event) => { setNewCustomerSalesforceUrl(event.target.value); setSalesforceUrlError(""); }} />
+            {salesforceUrlError && <p id="customer-salesforce-error" className="settings-error" role="alert">{salesforceUrlError}</p>}
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
