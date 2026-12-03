@@ -10,6 +10,8 @@ const memberSchema = z.object({
   state: z.string().optional(),
   timezone: z.string().optional(),
   quarterlyHours: numberMap,
+  responsibilities: z.array(z.enum(["backline", "peer-backup", "team-lead"])).optional(),
+  projectQuarters: z.array(z.string().regex(/^\d{4}-Q[1-4]$/)).optional(),
 }).passthrough();
 const customerSchema = z.object({
   id: z.string(),

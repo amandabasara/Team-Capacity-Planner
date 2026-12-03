@@ -85,6 +85,21 @@ Open the installed PWA online and allow it to update. Create a browser vault to 
 - Add or edit members and customers, flag customers, manage alignments, and import ticket or session-hour CSV files.
 - Generate and download HTML reports locally or open an email draft. Cloud-drive saving and online sign-in are disabled.
 
+When adding or editing a team member, select any additional responsibilities. Backline, peer backup, and team lead apply across quarters until changed; special project or working group participation applies only to the selected planning quarter. Each selection reserves 1% of that member's total capacity and is included in workload, available capacity, and reports. Older snapshots without responsibilities remain valid, but older app versions do not include these reservations in their calculations.
+
+### How member capacity is calculated
+
+For the selected quarter, the app adds up each member's workload:
+
+1. **Customer tickets:** For each assigned customer, the default is 0 points for 0 tickets, 1 for 1–9, 2 for 10–19, 3 for 20–30, and 4 for 31 or more.
+2. **Customer temperature:** Add each assigned customer's temperature (1–5 points).
+3. **Session hours:** Add 1 point if the member has more than 50 hours that quarter; otherwise add 0.
+4. **Additional responsibilities:** Add 1% of the member's total capacity for each selected responsibility.
+
+Available capacity is total capacity minus workload, shown as a percentage rounded to the nearest whole number. It cannot fall below 0%. The default total is 10 points per member; ticket thresholds, the session-hour threshold, and total capacity can be changed in **Settings**.
+
+**Example:** With 10 total points, one customer with 12 tickets (2 points) and a temperature of 2 (2 points), 60 session hours (1 point), and two responsibilities (0.2 points), the workload is **5.2 points**. That leaves **4.8 points, or 48% available**.
+
 New settings default to 1–4 points per estimated customer; existing saved settings are unchanged. Customer temperature uses a 1–5 scale. Existing 1–10 temperatures are converted once by dividing by two and rounding up at half points (for example, 5 becomes 3 and 10 becomes 5). This also applies when importing older snapshots. The converted values change workload calculations. Older app versions use the 1–10 scale, so update all installations before sharing snapshots between them.
 
 Ticket CSV requires `Account Name`; each matching row adds one ticket. Optional `Date`, `Created Date`, `Opened Date`, or `Month` columns populate the monthly chart; optional `Quarter` selects the period.

@@ -152,6 +152,95 @@ test("the installed app keeps local planning and reports offline", async ({ page
   await expect(page.getByText("Test Member", { exact: true }).first()).toBeVisible();
 });
 
+test("responsibilities reserve capacity and projects are tracked per quarter", async ({ page, context }) => {
+  await prepareInstalledApp(page, context);
+  const quarter = await page.locator("#planning-quarter").inputValue();
+  const otherQuarter = await page.locator("#planning-quarter option").evaluateAll((options, current) =>
+    (options as HTMLOptionElement[]).find((option) => option.value !== current)!.value, quarter);
+  await page.getByRole("button", { name: "Add team member" }).click();
+  await page.locator("#new-member-name").fill("Responsibility Member");
+  await page.locator("#new-member-state").selectOption({ label: "Florida" });
+  await page.locator("#new-member-timezone").selectOption("America/New_York");
+  for (const name of ["Backline", "Peer backup", "Team lead", "Special project or working group"]) {
+    await page.getByRole("checkbox", { name: new RegExp(name) }).check();
+  }
+  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  const member = page.locator(".member-card").filter({ hasText: "Responsibility Member" });
+  await expect(member.getByRole("status").first()).toHaveText("0.4 / 10 pts");
+  await expect(member).toContainText("96% available");
+  await expect(page.getByRole("meter", { name: "Available team capacity" })).toHaveAttribute("aria-valuenow", "9.6");
+
+  const editMember = async () => {
+    await page.getByRole("button", { name: /TEAM MEMBERS/ }).click();
+    await page.getByRole("button", { name: "Edit Responsibility Member" }).click();
+  };
+  await page.locator("#planning-quarter").selectOption(otherQuarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.3 / 10 pts");
+  await editMember();
+  await expect(page.getByRole("checkbox", { name: /Backline/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).not.toBeChecked();
+  await page.getByRole("checkbox", { name: /Team lead/ }).uncheck();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(member.getByRole("status").first()).toHaveText("0.2 / 10 pts");
+  await page.locator("#planning-quarter").selectOption(quarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.3 / 10 pts");
+  await editMember();
+  await expect(page.getByRole("checkbox", { name: /Special project or working group/ })).toBeChecked();
+  await page.getByRole("checkbox", { name: /Special project or working group/ }).uncheck();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator("#planning-quarter").selectOption(otherQuarter);
+  await editMember();
+  await page.getByRole("checkbox", { name: /Special project or working group/ }).check();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#settings-capacity").fill("7");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(member.getByRole("status").first()).toHaveText("0.21 / 7 pts");
+  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.79 / 7 pts");
+  await page.getByRole("button", { name: "Generate email report" }).click();
+  await page.getByRole("button", { name: "Generate report", exact: true }).click();
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("responsibilities: Backline, Peer backup, Special project or working group");
+  await expect(page.frameLocator(".email-rich-preview").locator("body")).toContainText("6.79 of 7 team points available");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  await expect(page.getByText("Saving encrypted data…")).toHaveCount(0);
+  await page.getByRole("button", { name: "Share snapshot" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByLabel("Confirm passphrase").fill("snapshot passphrase");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download encrypted snapshot" }).click();
+  const snapshot = await (await download).path();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByLabel("Snapshot file").setInputFiles(snapshot);
+  await page.getByLabel("Passphrase", { exact: true }).fill("snapshot passphrase");
+  await page.getByRole("button", { name: "Unlock snapshot" }).click();
+  await page.getByRole("button", { name: "Replace current data" }).click();
+  await unlockBrowserVault(page);
+  await expect(member.getByRole("status").first()).toHaveText("0.21 / 7 pts");
+  await page.locator("#planning-quarter").selectOption(quarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.14 / 7 pts");
+  await expect(member).toContainText("98% available");
+  await expect(page.getByRole("region", { name: "Team capacity forecast" })).toContainText("6.86 / 7 pts");
+  await editMember();
+  await page.getByRole("checkbox", { name: /Peer backup/ }).uncheck();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(member.getByRole("status").first()).toHaveText("0.07 / 7 pts");
+  await expect(member).toContainText("99% available");
+  await editMember();
+  await page.getByRole("checkbox", { name: /Backline/ }).uncheck();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(member.getByRole("status").first()).toHaveText("0 / 7 pts");
+  await expect(member).toContainText("100% available");
+  await page.locator("#planning-quarter").selectOption(otherQuarter);
+  await expect(member.getByRole("status").first()).toHaveText("0.07 / 7 pts");
+});
+
 test("browser vault encrypts local data, locks on reload, and blocks outgoing requests", async ({ page, context }) => {
   await prepareInstalledApp(page, context);
   await context.setOffline(false);

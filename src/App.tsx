@@ -17,6 +17,14 @@ import { storage } from "./storage";
 import "./App.css";
 
 type AlignmentType = "permanent" | "temporary";
+type Responsibility = NonNullable<Member["responsibilities"]>[number];
+
+const responsibilities: { value: Responsibility; label: string }[] = [
+  { value: "backline", label: "Backline" },
+  { value: "peer-backup", label: "Peer backup" },
+  { value: "team-lead", label: "Team lead" },
+];
+const projectResponsibility = "Special project or working group";
 
 type ActionDialog = "manual-ticket" | "manual-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
@@ -304,7 +312,18 @@ function memberWorkloadPoints(member: Member, customers: Customer[], quarter: st
   const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0, settings), 0);
   const temperaturePoints = assignedCustomers.reduce((sum, customer) => sum + customer.temperature, 0);
   const sessionHoursPoints = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100) > settings.sessionPointAfter ? 1 : 0;
-  return ticketWorkloadPoints + temperaturePoints + sessionHoursPoints;
+  const responsibilityPoints = settings.capacityPoints * memberResponsibilities(member, quarter).length / 100;
+  return Math.round((ticketWorkloadPoints + temperaturePoints + sessionHoursPoints + responsibilityPoints) * 100) / 100;
+}
+
+function memberResponsibilities(member: Member, quarter: string): string[] {
+  const selected = responsibilities.filter(({ value }) => member.responsibilities?.includes(value)).map(({ label }) => label);
+  if (member.projectQuarters?.includes(quarter)) selected.push(projectResponsibility);
+  return selected;
+}
+
+function formatPoints(points: number): string {
+  return points.toFixed(2).replace(/0$/, "");
 }
 
 function timezoneCapacitySummary(members: Member[], customers: Customer[], quarter: string, settings: DashboardSettings) {
@@ -320,6 +339,7 @@ function timezoneCapacitySummary(members: Member[], customers: Customer[], quart
   return [...grouped].map(([timezone, capacity]) => ({
     timezone,
     ...capacity,
+    availablePoints: Math.round(capacity.availablePoints * 100) / 100,
     percentage: capacity.totalPoints ? Math.round((capacity.availablePoints / capacity.totalPoints) * 100) : 0,
   }));
 }
@@ -392,6 +412,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   const [newMember, setNewMember] = useState("");
   const [newMemberState, setNewMemberState] = useState("");
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
+  const [newMemberResponsibilities, setNewMemberResponsibilities] = useState<Responsibility[]>([]);
+  const [newMemberProject, setNewMemberProject] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
@@ -685,6 +707,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
     setNewMember("");
     setNewMemberState("");
     setNewMemberTimezone("");
+    setNewMemberResponsibilities([]);
+    setNewMemberProject(false);
     setActiveDialog("add-member");
   }
 
@@ -702,6 +726,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
     setNewMember(member.name);
     setNewMemberState(member.state ?? "");
     setNewMemberTimezone(member.timezone ?? "");
+    setNewMemberResponsibilities(member.responsibilities ?? []);
+    setNewMemberProject(member.projectQuarters?.includes(quarter) ?? false);
     setListDialog(null);
     setActiveDialog("add-member");
   }
@@ -800,7 +826,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
   });
 
   const totalCapacityPoints = members.length * settings.capacityPoints;
-  const availableCapacityPoints = memberStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0);
+  const availableCapacityPoints = Math.round(memberStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0) * 100) / 100;
   const availableCapacityPercent = totalCapacityPoints
     ? Math.round((availableCapacityPoints / totalCapacityPoints) * 100)
     : 0;
@@ -841,19 +867,19 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       const reportCustomers = reportScope === "team"
         ? customers
         : customers.filter((customer) => targetIds.has(customer.memberId));
-      const reportAvailablePoints = targetStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0);
+      const reportAvailablePoints = Math.round(targetStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0) * 100) / 100;
       const reportTotalPoints = targetStats.length * settings.capacityPoints;
       const reportCapacityPercent = reportTotalPoints ? Math.round((reportAvailablePoints / reportTotalPoints) * 100) : 0;
       const reportEstimatedMin = Math.floor(reportAvailablePoints / settings.estimateMaxPoints);
       const reportEstimatedMax = Math.floor(reportAvailablePoints / settings.estimateMinPoints);
       const memberUpdates = targetStats.map(({ member, assigned, used, available, sessionHours }) =>
-        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/5${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
+        `${member.name} (${member.state ?? "State unknown"}, ${timezoneForMember(member)}): ${assigned.length} customer${assigned.length === 1 ? "" : "s"}; ${sessionHours} session hours; ${used}/${settings.capacityPoints} workload points; ${available}% capacity available${memberResponsibilities(member, quarter).length ? `; responsibilities: ${memberResponsibilities(member, quarter).join(", ")}` : ""}${assigned.length ? `; accounts: ${assigned.map((customer) => `${customer.name} (${customer.tickets[quarter] ?? 0} tickets, temperature ${customer.temperature}/5${customer.flagged ? ", FLAGGED RED" : ""})`).join(", ")}` : ""}.`
       );
       const flaggedCustomers = reportCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
       const flaggedNote = `Flagged customers: ${flaggedCustomers.length ? flaggedCustomers.join(", ") : "None"}.`;
       const timezoneRowsSummary = timezoneCapacitySummary(reportMembers, reportCustomers, quarter, settings);
       const timezoneNotes = timezoneRowsSummary.map((item) =>
-        `${item.timezone}: ${item.availablePoints.toFixed(1)} of ${item.totalPoints} points available (${item.percentage}%, ${item.members} team member${item.members === 1 ? "" : "s"}).`
+        `${item.timezone}: ${formatPoints(item.availablePoints)} of ${item.totalPoints} points available (${item.percentage}%, ${item.members} team member${item.members === 1 ? "" : "s"}).`
       );
       const reportTitle = reportScope === "team"
         ? `Alignment Hub Report - ${quarter}`
@@ -862,7 +888,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
           : `Selected Team Member Reports - ${quarter}`;
       const body = [
         reportTitle,
-        `Available capacity: ${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} points (${reportCapacityPercent}%).`,
+        `Available capacity: ${formatPoints(reportAvailablePoints)} of ${reportTotalPoints} points (${reportCapacityPercent}%).`,
         `Estimated additional customers: ${reportEstimatedMin}-${reportEstimatedMax} (assuming ${settings.estimateMinPoints}-${settings.estimateMaxPoints} points per customer).`,
         "Capacity by timezone:",
         ...timezoneNotes,
@@ -878,8 +904,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
           <p>${escapeHtml(memberUpdates[index])}</p>
           <img src="${item.image}" alt="${escapeHtml(item.name)} team capacity tile">
         </section>`).join("");
-          const timezoneRows = timezoneRowsSummary.map((item) => `<tr><td>${escapeHtml(item.timezone)}</td><td>${item.availablePoints.toFixed(1)} / ${item.totalPoints} pts</td><td>${item.percentage}%</td><td>${item.members}</td></tr>`).join("");
-          const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: </p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${reportAvailablePoints.toFixed(1)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
+          const timezoneRows = timezoneRowsSummary.map((item) => `<tr><td>${escapeHtml(item.timezone)}</td><td>${formatPoints(item.availablePoints)} / ${item.totalPoints} pts</td><td>${item.percentage}%</td><td>${item.members}</td></tr>`).join("");
+          const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: </p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${formatPoints(reportAvailablePoints)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
           const individualReports = targetStats.map((stats, index) => {
             const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter, settings)[0];
             const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
@@ -887,15 +913,15 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
             const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
             const subject = `${stats.member.name} Alignment Hub Report - ${quarter}`;
             const update = memberUpdates[index];
-            const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: </p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
+            const memberEmailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(subject)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly support capacity update</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: </p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Member update</h2><p style="padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p><h2 style="margin:20px 0 8px;font-size:17px">Timezone capacity</h2><p>${escapeHtml(`${timezone.timezone}: ${formatPoints(timezone.availablePoints)} of ${timezone.totalPoints} points available (${timezone.percentage}%).`)}</p><p style="margin-top:18px;padding:10px 12px;background:${memberFlagged.length ? "#fff0ef" : "#f4f3f5"};color:${memberFlagged.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(memberFlaggedNote)}</p><p style="margin-top:18px;color:#716d78;font-size:12px">The attached HTML report contains ${escapeHtml(stats.member.name)}'s dashboard tile.</p></div></div>`;
             const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:24px;background:#f7f6f8;font:14px/1.6 Arial,sans-serif">${memberEmailHtml}<img src="${memberImages[index].image}" alt="${escapeHtml(stats.member.name)} capacity tile" style="display:block;width:100%;max-width:720px;height:auto;margin:20px auto"></body></html>`;
-            return { name: stats.member.name, subject, body: `${subject}\n\n${update}\n${timezone.timezone}: ${timezone.availablePoints.toFixed(1)} of ${timezone.totalPoints} points available (${timezone.percentage}%).\n${memberFlaggedNote}\n\nDownload the HTML report and attach it to the email.`, html, emailHtml: memberEmailHtml, image: memberImages[index].image };
+            return { name: stats.member.name, subject, body: `${subject}\n\n${update}\n${timezone.timezone}: ${formatPoints(timezone.availablePoints)} of ${timezone.totalPoints} points available (${timezone.percentage}%).\n${memberFlaggedNote}\n\nDownload the HTML report and attach it to the email.`, html, emailHtml: memberEmailHtml, image: memberImages[index].image };
           });
       const html = `<!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(reportTitle)}</title>
 <style>body{margin:0;padding:32px;background:#f7f6f8;color:#17151b;font:15px/1.5 Arial,sans-serif}.report{max-width:1100px;margin:auto}.summary,.member{margin:18px 0;padding:20px;background:#fff;border:1px solid #e8e6eb}.summary img,.member img{display:block;width:100%;height:auto;margin-top:12px}.members{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.member{margin:0}.member h2{margin:0;font-size:18px}.member p{font-size:13px}</style></head>
         <body><main class="report"><h1>${escapeHtml(reportTitle)}</h1>
-        ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${availableCapacityPoints.toFixed(1)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at ${settings.estimateMinPoints}-${settings.estimateMaxPoints} points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
+        ${teamImage ? `<section class="summary"><h2>Team capacity</h2><p>${escapeHtml(`${formatPoints(availableCapacityPoints)} of ${totalCapacityPoints} points available (${availableCapacityPercent}%). Estimated ${estimatedCustomersMin}-${estimatedCustomersMax} additional customers at ${settings.estimateMinPoints}-${settings.estimateMaxPoints} points each.`)}</p><p>${escapeHtml(flaggedNote)}</p><img src="${teamImage}" alt="Consolidated team capacity dashboard"></section>` : `<section class="summary"><h2>Timezone capacity</h2><p>${escapeHtml(timezoneNotes.join(" "))}</p><p>${escapeHtml(flaggedNote)}</p></section>`}
 <div class="members">${memberSections}</div></main></body></html>`;
           setEmailReport({ subject: reportTitle, recipientEmail: "", body, html, emailHtml: emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB"), teamImage, memberImages, individualReports: individualReports.map((report) => ({ ...report, emailHtml: report.emailHtml.replaceAll("TEAM CAPACITY PLANNER", "ALIGNMENT HUB") })) });
       setActiveDialog("report");
@@ -958,7 +984,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
               <button type="button" className="map-launch" aria-label="Open team and customer map" title="Open offline team map" onClick={() => setMapOpen(true)}>
                 <img src="/map-pin.svg" alt="" />
               </button>
-              <strong>{availableCapacityPoints.toFixed(1)} <small>/ {totalCapacityPoints} pts</small></strong>
+              <strong>{formatPoints(availableCapacityPoints)} <small>/ {totalCapacityPoints} pts</small></strong>
               <span className={`capacity-percent ${availableCapacityPercent < 25 ? "capacity-percent-caution" : "capacity-percent-good"}`}>{availableCapacityPercent}% available</span>
             </div>
           </div>
@@ -989,7 +1015,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
       <section className="toolbar" aria-label="Planner tools">
         <div>
           <span className="eyebrow">PORTFOLIO LOAD</span>
-          <p>Workload combines ticket points, customer temperature, and session hours, measured against {settings.capacityPoints} points per person.</p>
+          <p>Workload combines ticket points, customer temperature, session hours, and additional responsibilities, measured against {settings.capacityPoints} points per person.</p>
         </div>
         <div className="import-controls">
           <label className="upload-button">
@@ -1061,7 +1087,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
                 <span className="field-label">Capacity Used</span>
                 <output>{used} / {settings.capacityPoints} pts</output>
               </div>
-              <p className="field-hint">Ticket, temperature, and session-hour workload.</p>
+              <p className="field-hint">Ticket, temperature, session-hour, and responsibility workload.</p>
+              {memberResponsibilities(member, quarter).length > 0 && <p className="field-hint">Responsibilities ({memberResponsibilities(member, quarter).length}% reserved): {memberResponsibilities(member, quarter).join(", ")}.</p>}
               <div className="capacity-track" role="meter" aria-label={`${member.name} capacity used`} aria-valuemin={0} aria-valuemax={settings.capacityPoints} aria-valuenow={Math.min(used, settings.capacityPoints)}>
                 <span style={{ width: `${fill}%` }} />
               </div>
@@ -1345,10 +1372,15 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
             event.preventDefault();
             if (!newMember.trim() || !usStates.includes(newMemberState) || !newMemberTimezone) return;
             if (editingMemberId) {
-              setMembers((all) => all.map((member) => member.id === editingMemberId ? { ...member, name: newMember.trim(), state: newMemberState, timezone: newMemberTimezone } : member));
+              setMembers((all) => all.map((member) => member.id === editingMemberId ? {
+                ...member, name: newMember.trim(), state: newMemberState, timezone: newMemberTimezone,
+                responsibilities: newMemberResponsibilities,
+                projectQuarters: [...(member.projectQuarters ?? []).filter((item) => item !== quarter), ...(newMemberProject ? [quarter] : [])],
+              } : member));
             } else setMembers((all) => [{
               id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", state: newMemberState, timezone: newMemberTimezone,
               quarterlyHours: { [quarter]: 0 },
+              responsibilities: newMemberResponsibilities, projectQuarters: newMemberProject ? [quarter] : [],
             }, ...all]);
             setActiveDialog(null);
             if (editingMemberId) setListDialog("members");
@@ -1365,6 +1397,10 @@ export default function App({ storageOwnerId: legacyDataOwnerId }: { storageOwne
               {usStates.map((state) => <option key={state} value={state}>{state}</option>)}
             </select></div>
             <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
+            <fieldset className="program-options"><legend>Additional responsibilities <span>Each reserves 1% of total capacity</span></legend>
+              {responsibilities.map(({ value, label }) => <label key={value}><input type="checkbox" checked={newMemberResponsibilities.includes(value)} onChange={(event) => setNewMemberResponsibilities((selected) => event.target.checked ? [...selected, value] : selected.filter((item) => item !== value))} />{label} (ongoing)</label>)}
+              <label><input type="checkbox" checked={newMemberProject} onChange={(event) => setNewMemberProject(event.target.checked)} />{projectResponsibility} ({quarter} only)</label>
+            </fieldset>
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingMemberId) setListDialog("members"); }}>Cancel</button><button type="submit" className="confirm-button">{editingMemberId ? "Save changes" : "Add member"}</button></div>
           </form>
         </div>
