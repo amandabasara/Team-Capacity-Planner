@@ -1,3 +1,5 @@
+**Please DO NOT upload snapshots to this repo. Store them securely on your device or company trusted file storage option.**
+
 # Alignment Hub
 
 Alignment Hub is a local capacity planner. The installed browser app works with Wi-Fi on or off and stores dashboard data locally in a passphrase-protected vault.
