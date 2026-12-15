@@ -16,7 +16,7 @@ export type DashboardSettings = {
 
 export const defaultSettings: DashboardSettings = {
   accentColor: "#6f46a6",
-  backgroundColor: "#f7f6f8",
+  backgroundColor: "#e4e0ea",
   capacityPoints: 25,
   estimateMinPoints: 1,
   estimateMaxPoints: 4,

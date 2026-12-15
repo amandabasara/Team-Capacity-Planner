@@ -12,6 +12,7 @@ const memberSchema = z.object({
   quarterlyHours: numberMap,
   responsibilities: z.array(z.enum(["backline", "peer-backup", "team-lead"])).optional(),
   projectQuarters: z.array(z.string().regex(/^\d{4}-Q[1-4]$/)).optional(),
+  status: z.enum(["active", "inactive"]).optional().catch(undefined),
 }).passthrough();
 const customerNoteSchema = z.object({
   id: z.string().min(1),
@@ -24,6 +25,7 @@ const customerSchema = z.object({
   name: z.string(),
   image: z.string(),
   memberId: z.string(),
+  additionalMemberIds: z.array(z.string()).optional().catch(undefined),
   temperature: z.number().finite(),
   temperatureScale: z.literal(5).optional(),
   tickets: numberMap,
@@ -156,35 +158,50 @@ function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
   return [...current.map((item) => incomingById.get(item.id) ?? item), ...incoming.filter((item) => !currentIds.has(item.id))];
 }
 
+export function customerMemberIds(customer: Pick<Customer, "memberId" | "additionalMemberIds">): string[] {
+  return [...new Set([customer.memberId, ...(customer.additionalMemberIds ?? [])].filter(Boolean))];
+}
+
+// Adapts imported customers to the current model: every aligned member must exist,
+// the primary member comes first, and coverage details never point at missing members.
+function reconcileCustomers(customers: Customer[], memberIds: Set<string>) {
+  let unassigned = 0;
+  let clearedCoverage = 0;
+  const reconciled = customers.map((customer) => {
+    const kept = customerMemberIds(customer).filter((id) => memberIds.has(id));
+    const missingMember = Boolean(customer.memberId) && !memberIds.has(customer.memberId);
+    const missingCoverage = Boolean(customer.coverageForMemberId && !memberIds.has(customer.coverageForMemberId));
+    if (missingMember && !kept.length) unassigned++;
+    const clearCoverage = Boolean(customer.coverageForMemberId) && (missingMember || missingCoverage);
+    if (clearCoverage) clearedCoverage++;
+    const normalized = { ...customer, memberId: kept[0] ?? "", additionalMemberIds: kept.slice(1) };
+    if (!clearCoverage && !(missingMember && !kept.length)) return normalized;
+    return {
+      ...normalized,
+      alignmentType: kept.length ? "permanent" as const : undefined,
+      coverageForMemberId: undefined,
+      backupCoverageTimezone: undefined,
+    };
+  });
+  return { customers: reconciled, unassigned, clearedCoverage };
+}
+
 export function prepareSnapshotImport(snapshot: SnapshotFile, current: Snapshot, mode: PartialImportMode) {
-  if (snapshot.version === 1) return { data: snapshot, unassigned: 0, clearedCoverage: 0 };
+  if (snapshot.version === 1) {
+    const { customers } = reconcileCustomers(snapshot.customers, new Set(snapshot.members.map((member) => member.id)));
+    return { data: { ...snapshot, customers }, unassigned: 0, clearedCoverage: 0 };
+  }
   const members = snapshot.kind === "members"
     ? mode === "merge" ? mergeById(current.members, snapshot.members) : snapshot.members
     : current.members;
   const customers = snapshot.kind === "customers"
     ? mode === "merge" ? mergeById(current.customers, snapshot.customers) : snapshot.customers
     : current.customers;
-  const memberIds = new Set(members.map((member) => member.id));
-  let unassigned = 0;
-  let clearedCoverage = 0;
-  const reconciledCustomers = customers.map((customer) => {
-    const missingMember = Boolean(customer.memberId) && !memberIds.has(customer.memberId);
-    const missingCoverage = Boolean(customer.coverageForMemberId && !memberIds.has(customer.coverageForMemberId));
-    if (missingMember) unassigned++;
-    if (customer.coverageForMemberId && (missingMember || missingCoverage)) clearedCoverage++;
-    if (!missingMember && !missingCoverage) return customer;
-    return {
-      ...customer,
-      memberId: missingMember ? "" : customer.memberId,
-      alignmentType: missingMember ? undefined : "permanent" as const,
-      coverageForMemberId: undefined,
-      backupCoverageTimezone: undefined,
-    };
-  });
+  const reconciled = reconcileCustomers(customers, new Set(members.map((member) => member.id)));
   return {
-    data: { members, customers: reconciledCustomers },
-    unassigned,
-    clearedCoverage,
+    data: { members, customers: reconciled.customers },
+    unassigned: reconciled.unassigned,
+    clearedCoverage: reconciled.clearedCoverage,
   };
 }
 
@@ -193,7 +210,7 @@ export function saveSnapshot(snapshot: SnapshotFile, ownerId: string | null, cur
   const { data, unassigned, clearedCoverage } = prepareSnapshotImport(snapshot, current, mode);
   const values: Record<string, string> = {};
   if (snapshot.version === 1 || snapshot.kind === "members") values[`capacity-members${suffix}`] = JSON.stringify(data.members);
-  if (snapshot.version === 1 || snapshot.kind === "customers" || unassigned || clearedCoverage) values[`capacity-customers${suffix}`] = JSON.stringify(data.customers);
+  if (snapshot.version === 1 || snapshot.kind === "customers" || snapshot.kind === "members") values[`capacity-customers${suffix}`] = JSON.stringify(data.customers);
   if (snapshot.version === 1) {
     values[`capacity-settings${suffix}`] = JSON.stringify(snapshot.settings);
     values[`capacity-view${suffix}`] = JSON.stringify(snapshot.view);
