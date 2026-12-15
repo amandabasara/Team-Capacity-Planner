@@ -100,8 +100,8 @@
 .section-heading h2 { color: var(--canvas-ink, var(--ink)); }
 .section-heading .eyebrow, .section-note, .toolbar .eyebrow, .toolbar p, .app-footer { color: var(--canvas-muted, var(--muted)); }
 .import-notice { color: var(--canvas-ink, var(--ink)); }
-.member-grid { column-width: 350px; column-gap: 13px; }
-.member-card { display: inline-block; width: 100%; min-width: 0; margin: 0 0 13px; padding: 17px; border: 1px solid var(--line); border-radius: 4px; background: #fff; vertical-align: top; break-inside: avoid; }
+.member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 13px; align-items: start; }
+.member-card { min-width: 0; padding: 17px; border: 2px solid color-mix(in srgb, var(--theme-accent, #6f46a6) 55%, #fff); border-left-width: 6px; border-radius: 10px; background: #fff; box-shadow: 0 3px 10px rgba(33, 27, 43, 0.12); }
 .member-overview { min-width: 0; padding: 10px 10px 0 8px; border-left: 3px solid var(--purple); background: var(--purple-wash); }
 .member-heading { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto 28px; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid #e8e2ee; }
 .member-profile { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
@@ -389,7 +389,7 @@
   .summary-item { min-height: 69px; padding: 10px; }
   .summary-item strong { font-size: 17px; }
   .summary-item:last-child strong { font-size: 14px; }
-  .member-grid { columns: 1; }
+  .member-grid { grid-template-columns: 1fr; }
   .management-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -412,3 +412,11 @@
   .customer-avatar { width: 60px; height: 60px; }
   .app-footer { flex-wrap: wrap; }
 }
+
+.employee-status { margin-left: 7px; padding: 1px 6px; border-radius: 999px; font-size: 9px; font-weight: 700; vertical-align: middle; }
+.employee-status-active { background: #dff3e4; color: #1d6b34; }
+.employee-status-inactive { background: #e8e6eb; color: #59555f; }
+.renewal-notice-expired { border-color: #c62828; background: #d32f2f; color: #fff; font-weight: 700; }
+.renewal-notice-undetermined { border-color: #b4b0ba; background: #e3e1e6; color: #59555f; }
+.directory-customer-avatar { position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center; overflow: hidden; border-radius: 50%; background: #eeecf0; color: var(--purple-dark); font-size: 9px; font-weight: 700; }
+.directory-customer-avatar img { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: cover; filter: none !important; }

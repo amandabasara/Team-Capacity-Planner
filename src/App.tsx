@@ -14,6 +14,7 @@ import type { DashboardSettings } from "./settings";
 import SnapshotDialog from "./SnapshotDialog";
 import CustomerNotesDialog from "./CustomerNotesDialog";
 import { downloadCustomerNotes } from "./customerNotes";
+import { customerMemberIds } from "./snapshot";
 import type { Customer, Member } from "./snapshot";
 import { storage } from "./storage";
 import "./App.css";
@@ -30,6 +31,7 @@ const projectResponsibility = "Special project or working group";
 
 type ActionDialog = "manual-ticket" | "manual-hours" | "edit-tickets" | "edit-hours" | "add-member" | "add-customer" | "move-customer" | "report-options" | "report" | null;
 type ListDialog = "members" | "customers" | null;
+type EditOrigin = "list" | "dashboard";
 type DeleteRequest = { type: "member" | "customer"; id: string } | null;
 type ReportScope = "team" | "single" | "several";
 type IndividualReport = {
@@ -270,13 +272,15 @@ function loadMembers(key = "capacity-members") {
       role: "Designated Support Engineer",
       state: member.state,
       timezone: member.timezone ?? stateTimezones[member.state ?? ""] ?? "UTC",
+      status: member.status === "active" || member.status === "inactive" ? member.status : undefined,
       quarterlyHours,
     };
   });
 }
 
 function loadCustomers(key = "capacity-customers") {
-  return readSaved<Customer[]>(key, []).map((customer) => {
+  return readSaved<Customer[]>(key, []).map((saved) => {
+    const customer = { ...saved, additionalMemberIds: [...new Set(saved.additionalMemberIds ?? [])].filter((id) => id && id !== saved.memberId) };
     if (!Number.isFinite(customer.temperature) || (customer.temperatureScale !== undefined && customer.temperatureScale !== 5)) {
       throw new Error(`Stored customer temperature is invalid: ${key}`);
     }
@@ -315,6 +319,13 @@ function renewalApproaching(renewalDate: string | undefined, renewalDays: number
   return daysUntilRenewal >= 0 && daysUntilRenewal < renewalDays;
 }
 
+function renewalStatus(renewalDate: string | undefined, renewalDays: number): "approaching" | "expired" | "undetermined" | null {
+  if (!renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(renewalDate)) return "undetermined";
+  if (renewalApproaching(renewalDate, renewalDays)) return "approaching";
+  const today = new Date();
+  return Date.parse(`${renewalDate}T00:00:00Z`) < Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) ? "expired" : null;
+}
+
 function darkBackground(color: string) {
   const channels = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16) / 255)
     .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
@@ -322,7 +333,7 @@ function darkBackground(color: string) {
 }
 
 function memberWorkloadPoints(member: Member, customers: Customer[], quarter: string, settings: DashboardSettings) {
-  const assignedCustomers = customers.filter((customer) => customer.memberId === member.id);
+  const assignedCustomers = customers.filter((customer) => customerMemberIds(customer).includes(member.id));
   const ticketWorkloadPoints = assignedCustomers.reduce((sum, customer) => sum + ticketPoints(customer.tickets[quarter] ?? 0, settings), 0);
   const temperaturePoints = assignedCustomers.reduce((sum, customer) => sum + customer.temperature, 0);
   const sessionHours = clampScaleValue(member.quarterlyHours[quarter] ?? 0, 100);
@@ -429,6 +440,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [newMemberTimezone, setNewMemberTimezone] = useState("");
   const [newMemberResponsibilities, setNewMemberResponsibilities] = useState<Responsibility[]>([]);
   const [newMemberProject, setNewMemberProject] = useState(false);
+  const [newMemberStatus, setNewMemberStatus] = useState<"" | "active" | "inactive">("");
+  const [editOrigin, setEditOrigin] = useState<EditOrigin>("list");
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState("");
   const [newCustomerPrograms, setNewCustomerPrograms] = useState<string[]>([]);
@@ -440,6 +453,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   const [salesforceUrlError, setSalesforceUrlError] = useState("");
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [movingCustomerId, setMovingCustomerId] = useState("");
+  const [movingFromMemberId, setMovingFromMemberId] = useState("");
   const [moveToMemberId, setMoveToMemberId] = useState("");
   const [activeDialog, setActiveDialog] = useState<ActionDialog>(null);
   const [listDialog, setListDialog] = useState<ListDialog>(null);
@@ -708,7 +722,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
 
   function confirmAlignment() {
     if (!pendingAlignment || (alignmentType === "temporary" && !coverageForMemberId)) return;
-    updateCustomer(pendingAlignment.customerId, {
+    const customer = customers.find((item) => item.id === pendingAlignment.customerId);
+    const existing = customer ? customerMemberIds(customer) : [];
+    updateCustomer(pendingAlignment.customerId, existing.length ? {
+      memberId: existing[0],
+      additionalMemberIds: [...existing.slice(1), pendingAlignment.memberId],
+    } : {
       memberId: pendingAlignment.memberId,
       alignmentType,
       coverageForMemberId: alignmentType === "temporary" ? coverageForMemberId : undefined,
@@ -724,7 +743,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   }
 
   function submitManualTicket() {
-    const customer = customers.find((item) => item.id === manualTicketCustomerId && item.memberId === manualTicketMemberId);
+    const customer = customers.find((item) => item.id === manualTicketCustomerId && customerMemberIds(item).includes(manualTicketMemberId));
     const months = quarterMonths(quarter).map((month) => month.key);
     if (!customer || manualTicketEntries.some((entry) => !months.includes(entry.month) || !Number.isInteger(Number(entry.count)) || Number(entry.count) < 1)) return;
     const ticketMonths = { ...customer.ticketMonths };
@@ -848,6 +867,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setNewMemberTimezone("");
     setNewMemberResponsibilities([]);
     setNewMemberProject(false);
+    setNewMemberStatus("");
     setActiveDialog("add-member");
   }
 
@@ -864,7 +884,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setActiveDialog("add-customer");
   }
 
-  function openEditMemberDialog(member: Member) {
+  function openEditMemberDialog(member: Member, origin: EditOrigin = "list") {
+    setEditOrigin(origin);
+    setNewMemberStatus(member.status ?? "");
     setEditingMemberId(member.id);
     setNewMember(member.name);
     setNewMemberState(member.state ?? "");
@@ -875,7 +897,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setActiveDialog("add-member");
   }
 
-  function openEditCustomerDialog(customer: Customer) {
+  function openEditCustomerDialog(customer: Customer, origin: EditOrigin = "list") {
+    setEditOrigin(origin);
     setEditingCustomerId(customer.id);
     setNewCustomer(customer.name);
     setNewCustomerPrograms(customer.programs ?? []);
@@ -889,17 +912,19 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     setActiveDialog("add-customer");
   }
 
-  function openMoveCustomer(customer: Customer) {
+  function openMoveCustomer(customer: Customer, fromMemberId: string) {
     setMovingCustomerId(customer.id);
-    setMoveToMemberId(members.find((member) => member.id !== customer.memberId)?.id ?? "");
+    setMovingFromMemberId(fromMemberId);
+    setMoveToMemberId(members.find((member) => !customerMemberIds(customer).includes(member.id))?.id ?? "");
     setActiveDialog("move-customer");
   }
 
   function submitMoveCustomer() {
     const customer = customers.find((item) => item.id === movingCustomerId);
     const member = members.find((item) => item.id === moveToMemberId);
-    if (!customer || !member || customer.memberId === member.id) return;
-    updateCustomer(customer.id, { memberId: member.id }, `${customer.name} moved to ${member.name}.`);
+    if (!customer || !member || customerMemberIds(customer).includes(member.id)) return;
+    const ids = customerMemberIds(customer).map((id) => id === movingFromMemberId ? member.id : id);
+    updateCustomer(customer.id, { memberId: ids[0], additionalMemberIds: ids.slice(1) }, `${customer.name} moved to ${member.name}.`);
     setActiveDialog(null);
     setMovingCustomerId("");
   }
@@ -949,10 +974,11 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
     } else {
       const member = members.find((item) => item.id === deleteRequest.id);
       setMembers((all) => all.filter((item) => item.id !== deleteRequest.id));
-      setCustomers((all) => all.map((customer) => customer.memberId === deleteRequest.id
-        ? { ...customer, memberId: "" }
-        : customer
-      ));
+      setCustomers((all) => all.map((customer) => {
+        if (!customerMemberIds(customer).includes(deleteRequest.id)) return customer;
+        const remaining = customerMemberIds(customer).filter((id) => id !== deleteRequest.id);
+        return { ...customer, memberId: remaining[0] ?? "", additionalMemberIds: remaining.slice(1), ...(customer.memberId === deleteRequest.id ? { alignmentType: remaining.length ? "permanent" as const : undefined, coverageForMemberId: undefined } : {}) };
+      }));
       showFeedback(`${member?.name ?? "Team member"} deleted. Their customers are now unassigned.`);
     }
     setDeleteRequest(null);
@@ -960,7 +986,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
   }
 
   const memberStats = members.map((member) => {
-    const assigned = customers.filter((customer) => customer.memberId === member.id);
+    const assigned = customers.filter((customer) => customerMemberIds(customer).includes(member.id));
     const used = memberWorkloadPoints(member, customers, quarter, settings);
     return {
       member,
@@ -1013,7 +1039,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
       const reportMembers = targetStats.map(({ member }) => member);
       const reportCustomers = reportScope === "team"
         ? customers
-        : customers.filter((customer) => targetIds.has(customer.memberId));
+        : customers.filter((customer) => customerMemberIds(customer).some((id) => targetIds.has(id)));
       const reportAvailablePoints = Math.round(targetStats.reduce((sum, stats) => sum + Math.max(0, settings.capacityPoints - stats.used), 0) * 100) / 100;
       const reportTotalPoints = targetStats.length * settings.capacityPoints;
       const reportCapacityPercent = reportTotalPoints ? Math.round((reportAvailablePoints / reportTotalPoints) * 100) : 0;
@@ -1055,7 +1081,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
           const emailHtml = `<div style="max-width:720px;margin:0 auto;background:#fff;color:#25222a;font:14px/1.6 Arial,sans-serif;border:1px solid #e8e6eb"><div style="padding:28px 32px;background:#211b2b;color:#fff"><p style="margin:0 0 8px;color:#cbb8e2;font-size:11px;font-weight:bold;letter-spacing:1px">TEAM CAPACITY PLANNER</p><h1 style="margin:0;font-size:24px">${escapeHtml(reportTitle)}</h1><p style="margin:8px 0 0;color:#e3dce9">Quarterly workload and support coverage summary</p><p style="margin:7px 0 0;color:#e3dce9;font-size:12px">To: </p></div><div style="padding:24px 32px"><h2 style="margin:0 0 8px;font-size:17px">Capacity overview</h2><p style="margin:0 0 16px">${escapeHtml(`${formatPoints(reportAvailablePoints)} of ${reportTotalPoints} team points available (${reportCapacityPercent}%). Estimated capacity for ${reportEstimatedMin}-${reportEstimatedMax} additional customers.`)}</p><h2 style="margin:20px 0 8px;font-size:17px">Capacity by timezone</h2><table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr style="background:#f3eff8"><th style="padding:8px">Timezone</th><th style="padding:8px">Available</th><th style="padding:8px">Capacity</th><th style="padding:8px">Members</th></tr></thead><tbody>${timezoneRows}</tbody></table><h2 style="margin:20px 0 8px;font-size:17px">Team updates</h2>${memberUpdates.map((update) => `<p style="margin:8px 0;padding:10px 12px;border-left:3px solid #76549b;background:#f8f6fa">${escapeHtml(update)}</p>`).join("")}<p style="margin:18px 0 0;padding:10px 12px;border-radius:3px;background:${flaggedCustomers.length ? "#fff0ef" : "#f4f3f5"};color:${flaggedCustomers.length ? "#a32828" : "#716d78"};font-weight:bold">${escapeHtml(flaggedNote)}</p><p style="margin:18px 0 0;color:#716d78;font-size:12px">The attached HTML report includes the selected team member images${reportScope === "team" ? " and consolidated team screenshot" : ""}.</p></div></div>`;
           const individualReports = targetStats.map((stats, index) => {
             const timezone = timezoneCapacitySummary([stats.member], reportCustomers, quarter, settings)[0];
-            const memberCustomers = reportCustomers.filter((customer) => customer.memberId === stats.member.id);
+            const memberCustomers = reportCustomers.filter((customer) => customerMemberIds(customer).includes(stats.member.id));
             const memberFlagged = memberCustomers.filter((customer) => customer.flagged).map((customer) => customer.name);
             const memberFlaggedNote = `Flagged customers: ${memberFlagged.length ? memberFlagged.join(", ") : "None"}.`;
             const subject = `${stats.member.name} Alignment Hub Report - ${quarter}`;
@@ -1217,18 +1243,12 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                 >{initials(member.name)}</div>
               </div>
               <div className="member-info">
-                <h3>{member.name}</h3>
+                <h3>{member.name}{member.status && <span className={`employee-status employee-status-${member.status}`}>{member.status === "active" ? "Active" : "Inactive"}</span>}</h3>
                 <span>{member.role}</span>
                 <span className="member-timezone">{member.state ?? "State unknown"} · {timezoneForMember(member)}</span>
               </div>
               <span className="customer-count">{assigned.length.toString().padStart(2, "0")}</span>
-              <button
-                type="button"
-                className="icon-button delete-icon-button"
-                aria-label={`Delete ${member.name}`}
-                title={`Delete ${member.name}`}
-                onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}
-              ><img src="/trash.svg" alt="" /></button>
+              {!isGeneratingReport && <button type="button" className="icon-button" aria-label={`Edit ${member.name}`} title={`Edit ${member.name}`} onClick={() => openEditMemberDialog(member, "dashboard")}><Pencil size={15} aria-hidden="true" /></button>}
             </div>
 
             <div className="capacity-used-field">
@@ -1297,7 +1317,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                     }}
                   >
                     <option value="">Choose a customer…</option>
-                    {customers.filter((customer) => customer.memberId !== member.id).map((customer) =>
+                    {customers.filter((customer) => !customerMemberIds(customer).includes(member.id)).map((customer) =>
                       <option key={customer.id} value={customer.id}>{customer.name}</option>
                     )}
                   </select>
@@ -1309,6 +1329,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <div id={`portfolio-customers-${member.id}`} className="portfolio-customers" hidden={!(portfolioOverrides[member.id] ?? settings.expandPortfolios)}>
             {assigned.map((customer) => {
               const tickets = customer.tickets[quarter] ?? 0;
+              const renewal = renewalStatus(customer.renewalDate, settings.renewalDays);
               const slackUrl = customer.slackUrl ? validExternalUrl(customer.slackUrl) : null;
               const salesforceUrl = customer.salesforceUrl ? validExternalUrl(customer.salesforceUrl) : null;
               const monthlyTickets = quarterMonths(quarter).map((month) => ({ ...month, count: customer.ticketMonths?.[month.key] ?? 0 }));
@@ -1334,7 +1355,9 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                     <div className="customer-identity">
                       <div className="customer-name-row">
                         <span className="customer-name">{customer.name}</span>
-                        {renewalApproaching(customer.renewalDate, settings.renewalDays) && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
+                        {renewal === "approaching" && <span className="renewal-notice">Renewal approaching: {customer.renewalDate}</span>}
+                        {renewal === "expired" && <span className="renewal-notice renewal-notice-expired">Expired: {customer.renewalDate}</span>}
+                        {renewal === "undetermined" && <span className="renewal-notice renewal-notice-undetermined">Undetermined</span>}
                       </div>
                       <span className="customer-subtitle">
                         {customer.alignmentType === "temporary" && customer.coverageForMemberId
@@ -1347,8 +1370,8 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                       {customer.salesforceUrl && !salesforceUrl && <span className="settings-error">Invalid Salesforce URL. Edit this customer to fix it.</span>}
                     </div>
                         <div className="customer-actions">
-                          <button type="button" className="icon-button" aria-label={`Move ${customer.name}`} title="Move to another team member" onClick={() => openMoveCustomer(customer)}><img src="/move.svg" alt="" /></button>
-                          <button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button>
+                          <button type="button" className="icon-button" aria-label={`Move ${customer.name}`} title="Move to another team member" onClick={() => openMoveCustomer(customer, member.id)}><img src="/move.svg" alt="" /></button>
+                          {!isGeneratingReport && <button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer, "dashboard")}><Pencil size={15} aria-hidden="true" /></button>}
                     </div>
                     <div className="customer-shortcuts">
                       {slackUrl && <a className="customer-shortcut customer-shortcut-slack" href={slackUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open Slack channel for ${customer.name}`} title="Opens the Slack channel in your browser"><Hash size={13} aria-hidden="true" /> Slack</a>}
@@ -1477,7 +1500,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <label className="field-label" htmlFor="move-customer-member">Team member</label>
             <div className="select-shell"><select id="move-customer-member" required value={moveToMemberId} onChange={(event) => setMoveToMemberId(event.target.value)}>
               <option value="">Choose a team member…</option>
-              {members.filter((member) => member.id !== customers.find((customer) => customer.id === movingCustomerId)?.memberId).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+              {members.filter((member) => !customerMemberIds(customers.find((customer) => customer.id === movingCustomerId) ?? { memberId: "" }).includes(member.id)).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select></div>
             <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => setActiveDialog(null)}>Cancel</button><button type="submit" className="confirm-button" disabled={!moveToMemberId}>Move customer</button></div>
           </form>
@@ -1542,7 +1565,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <label className="field-label" htmlFor="manual-ticket-customer">Customer</label>
             <div className="select-shell"><select id="manual-ticket-customer" required value={manualTicketCustomerId} onChange={(event) => setManualTicketCustomerId(event.target.value)}>
               <option value="">Choose an assigned customer…</option>
-              {customers.filter((customer) => customer.memberId === manualTicketMemberId).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+              {customers.filter((customer) => customerMemberIds(customer).includes(manualTicketMemberId)).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
             </select></div>
             {manualTicketEntries.map((entry, index) => <div className="ticket-entry-row" key={index}>
               <div><label className="field-label" htmlFor={`manual-ticket-count-${index}`}>Ticket count</label><input id={`manual-ticket-count-${index}`} type="number" min="1" step="1" required value={entry.count} onChange={(event) => setManualTicketEntries((entries) => entries.map((item, itemIndex) => itemIndex === index ? { ...item, count: event.target.value } : item))} placeholder="Enter value" /></div>
@@ -1583,19 +1606,21 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
                 ...member, name: newMember.trim(), state: newMemberState, timezone: newMemberTimezone,
                 responsibilities: newMemberResponsibilities,
                 projectQuarters: [...(member.projectQuarters ?? []).filter((item) => item !== quarter), ...(newMemberProject ? [quarter] : [])],
+                status: newMemberStatus || undefined,
               } : member));
-            } else setMembers((all) => [{
+            } else setMembers((all) => [...all, {
               id: `m${Date.now()}`, name: newMember.trim(), role: "Designated Support Engineer", state: newMemberState, timezone: newMemberTimezone,
               quarterlyHours: { [quarter]: 0 },
               responsibilities: newMemberResponsibilities, projectQuarters: newMemberProject ? [quarter] : [],
-            }, ...all]);
+              status: newMemberStatus || undefined,
+            }]);
             setActiveDialog(null);
-            if (editingMemberId) setListDialog("members");
+            if (editingMemberId && editOrigin === "list") setListDialog("members");
             showFeedback(`${newMember.trim()} ${editingMemberId ? "updated" : "added to the roster"}.`);
           }}>
             <span className="eyebrow">ROSTER</span>
             <h2 id="add-member-title">{editingMemberId ? "Edit team member" : "Add team member"}</h2>
-            {!editingMemberId && <p className="modal-description">New members appear at the top of the team board.</p>}
+            {!editingMemberId && <p className="modal-description">New members appear at the end of the team board and stay in place.</p>}
             <label className="field-label" htmlFor="new-member-name">Name</label>
             <input id="new-member-name" required value={newMember} onChange={(event) => setNewMember(event.target.value)} />
             <label className="field-label" htmlFor="new-member-state">State</label>
@@ -1604,12 +1629,18 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
               {usStates.map((state) => <option key={state} value={state}>{state}</option>)}
             </select></div>
             <TimezonePicker id="new-member-timezone" value={newMemberTimezone} onChange={setNewMemberTimezone} />
+            <label className="field-label" htmlFor="new-member-status">Employee status (optional)</label>
+            <div className="select-shell"><select id="new-member-status" value={newMemberStatus} onChange={(event) => setNewMemberStatus(event.target.value as "" | "active" | "inactive")}>
+              <option value="">Not set</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select></div>
             <fieldset className="program-options"><legend>Additional responsibilities <span>Each reserves 1% of total capacity</span></legend>
               {responsibilities.map(({ value, label }) => <label key={value}><input type="checkbox" checked={newMemberResponsibilities.includes(value)} onChange={(event) => setNewMemberResponsibilities((selected) => event.target.checked ? [...selected, value] : selected.filter((item) => item !== value))} />{label} (ongoing)</label>)}
               <label><input type="checkbox" checked={newMemberProject} onChange={(event) => setNewMemberProject(event.target.checked)} />{projectResponsibility} ({quarter} only)</label>
             </fieldset>
             <p className="field-hint">On-call automatically reserves 1% of total capacity each quarter.</p>
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingMemberId) setListDialog("members"); }}>Cancel</button><button type="submit" className="confirm-button">{editingMemberId ? "Save changes" : "Add member"}</button></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingMemberId && editOrigin === "list") setListDialog("members"); }}>Cancel</button><button type="submit" className="confirm-button">{editingMemberId ? "Save changes" : "Add member"}</button></div>
           </form>
         </div>
       )}
@@ -1636,7 +1667,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             }]);
             setActiveDialog(null);
             setNewCustomerImage("");
-            if (editingCustomerId) setListDialog("customers");
+            if (editingCustomerId && editOrigin === "list") setListDialog("customers");
             showFeedback(`${newCustomer.trim()} ${editingCustomerId ? "updated" : "added to the portfolio"}.`);
           }}>
             <span className="eyebrow">PORTFOLIO</span>
@@ -1666,7 +1697,7 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
             <fieldset className="program-options"><legend>Customer programs <span>Check all that apply</span></legend>
               {supportPrograms.map((program) => <label key={program}><input type="checkbox" checked={newCustomerPrograms.includes(program)} onChange={(event) => setNewCustomerPrograms((selected) => event.target.checked ? [...selected, program] : selected.filter((item) => item !== program))} />{program}</label>)}
             </fieldset>
-            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingCustomerId) setListDialog("customers"); }}>Cancel</button><button type="submit" className="confirm-button">{editingCustomerId ? "Save changes" : "Add customer"}</button></div>
+            <div className="modal-actions"><button type="button" className="cancel-button" onClick={() => { setActiveDialog(null); if (editingCustomerId && editOrigin === "list") setListDialog("customers"); }}>Cancel</button><button type="submit" className="confirm-button">{editingCustomerId ? "Save changes" : "Add customer"}</button></div>
           </form>
         </div>
       )}
@@ -1737,10 +1768,10 @@ export default function App({ storageOwnerId: legacyDataOwnerId, saving = false,
               ? members.map((member) => {
                 const used = memberWorkloadPoints(member, customers, quarter, settings);
                 const available = Math.max(0, Math.round((1 - used / settings.capacityPoints) * 100));
-                const customerCount = customers.filter((customer) => customer.memberId === member.id).length;
+                const customerCount = customers.filter((customer) => customerMemberIds(customer).includes(member.id)).length;
                 return <li key={member.id}><span><b className="member-directory-name"><span>{member.name}</span><small className="member-customer-count">{customerCount} {customerCount === 1 ? "customer" : "customers"}</small><small className="member-availability">{available}% available</small></b><small>{member.role} · {member.state ?? "State unknown"} · {timezoneForMember(member)}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Edit ${member.name}`} title={`Edit ${member.name}`} onClick={() => openEditMemberDialog(member)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${member.name}`} title={`Delete ${member.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "member", id: member.id }); }}><img src="/trash.svg" alt="" /></button></div></li>;
               })
-              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name">{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{members.find((member) => member.id === customer.memberId)?.name ?? "Unassigned"}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Notes for ${customer.name}`} title={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id, true)}><NotebookText size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></div></li>)
+              : customers.map((customer) => <li key={customer.id}><span><b className="directory-customer-name"><span className="directory-customer-avatar" aria-hidden="true">{customer.image && (customer.image.startsWith("data:") || (customer.image.startsWith("/") && !customer.image.startsWith("//"))) && <img src={customer.image} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}<span>{initials(customer.name)}</span></span>{customer.flagged && <img src="/flag.svg" alt="Flagged red" />} {customer.name}</b><small>{customerMemberIds(customer).map((id) => members.find((member) => member.id === id)?.name).filter(Boolean).join(", ") || "Unassigned"}</small></span><div className="directory-actions"><button type="button" className="icon-button" aria-label={`Notes for ${customer.name}`} title={`Notes for ${customer.name}`} onClick={() => openCustomerNotes(customer.id, true)}><NotebookText size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Edit ${customer.name}`} title={`Edit ${customer.name}`} onClick={() => openEditCustomerDialog(customer)}><Pencil size={15} aria-hidden="true" /></button><button type="button" className="icon-button" aria-label={`Delete ${customer.name}`} title={`Delete ${customer.name}`} onClick={() => { setListDialog(null); setDeleteConfirmation(""); setDeleteRequest({ type: "customer", id: customer.id }); }}><img src="/trash.svg" alt="" /></button></div></li>)
             }</ul>
             <div className="modal-actions"><button type="button" className="confirm-button" onClick={() => setListDialog(null)}>Close</button></div>
           </section>

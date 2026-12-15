@@ -1377,3 +1377,36 @@ test("legacy desktop data is copied into an encrypted vault without deleting the
     await reopened.close();
   }
 });
+
+test("dashboard edit buttons, multiple member alignment, renewal states, and employee status", async ({ page, context }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("capacity-members", JSON.stringify([
+      { id: "m1", name: "Alpha Member", role: "Designated Support Engineer", quarterlyHours: {}, status: "active" },
+      { id: "m2", name: "Beta Member", role: "Designated Support Engineer", quarterlyHours: {} },
+    ]));
+    localStorage.setItem("capacity-customers", JSON.stringify([
+      { id: "c1", name: "Expired Customer", image: "", memberId: "m1", additionalMemberIds: ["m2"], temperature: 3, temperatureScale: 5, tickets: {}, renewalDate: "2020-01-01" },
+      { id: "c2", name: "Undated Customer", image: "", memberId: "m1", temperature: 3, temperatureScale: 5, tickets: {} },
+    ]));
+  });
+  await prepareInstalledApp(page, context);
+  await page.getByRole("button", { name: "Show customers for Alpha Member" }).click();
+  await page.getByRole("button", { name: "Show customers for Beta Member" }).click();
+  await expect(page.locator(".renewal-notice-expired")).toHaveCount(2);
+  await expect(page.locator(".renewal-notice-expired").first()).toContainText("Expired");
+  await expect(page.locator(".renewal-notice-undetermined")).toHaveText("Undetermined");
+  await expect(page.locator(".member-card").nth(1).getByText("Expired Customer")).toBeVisible();
+  await expect(page.locator(".employee-status-active")).toHaveText("Active");
+  await expect(page.getByRole("button", { name: /^Delete / })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit Alpha Member" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit team member" });
+  await dialog.getByLabel("Employee status (optional)").selectOption("inactive");
+  await dialog.getByLabel("State").selectOption("Ohio");
+  await dialog.getByLabel("US time zone").selectOption("America/New_York");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator(".employee-status-inactive")).toHaveText("Inactive");
+  await expect(page.getByRole("dialog", { name: /Team members/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit Undated Customer" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit customer" })).toBeVisible();
+});

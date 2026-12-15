@@ -4,6 +4,8 @@ Changes are grouped by date and commit because the project has no tagged release
 
 ## Unreleased
 
+- Darkened the default background, made team member cards stationary with distinct borders, and added dashboard Edit buttons for members and customers (delete now lives only in the directories).
+- Added multi-member customer alignment, Expired and Undetermined renewal notices, customer photos in the directory, optional employee status, and snapshot import adaptation.
 - Expanded the changelog into a complete, commit-by-commit development history.
 
 ## 2026-11-12
